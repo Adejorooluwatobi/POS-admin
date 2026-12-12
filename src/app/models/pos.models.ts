@@ -109,6 +109,21 @@ export interface Product {
   singlesPerPack?: number;
   rollPrice?: number;
   packPrice?: number;
+  stockLevel?: number;
+  quantityReserved?: number;
+  quantityAvailable?: number;
+  lowStockThreshold?: number;
+  storeStocks?: ProductStoreStock[];
+}
+
+export interface ProductStoreStock {
+  storeId: string;
+  storeName: string;
+  storeCode: string;
+  quantityOnHand: number;
+  quantityReserved: number;
+  quantityAvailable: number;
+  reorderPoint: number;
 }
 
 export interface ProductVariant {

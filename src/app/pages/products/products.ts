@@ -7,15 +7,17 @@ import { CategoryService } from '../../services/category.service';
 import { AuthService } from '../../services/auth.service';
 import { StoreService } from '../../services/store.service';
 import { ContextService } from '../../services/context.service';
-import { Product, Category, Store } from '../../models/pos.models';
+import { Product, ProductStoreStock, Category, Store } from '../../models/pos.models';
 import { BarcodeScannerComponent } from '../../components/barcode-scanner/barcode-scanner';
 
 export interface EnrichedProduct extends Product {
   marginPct: number;
   stockLevel: number;
+  quantityReserved: number;
+  quantityAvailable: number;
+  lowStockThreshold: number;
   stockStatus: 'OPTIMAL' | 'LOW' | 'OUT';
-  downtownStock: number;
-  westsideStock: number;
+  storeStocks: ProductStoreStock[];
   fastGridTile?: string;
   imageUrl?: string | null;
   department: string;
@@ -48,30 +50,81 @@ export class ProductsComponent implements OnInit {
   // Barcode Scanner State
   public isScannerOpen = signal<boolean>(false);
 
+  private idsMatch(a?: string | null, b?: string | null): boolean {
+    if (!a || !b) return false;
+    return a.toLowerCase() === b.toLowerCase();
+  }
+
+  // Store-scoped product view: dynamically resolves stock & status for the selected store
+  public storeScopedProducts = computed<EnrichedProduct[]>(() => {
+    const selected = this.selectedStore();
+    const list = this.products();
+
+    if (selected === 'ALL') {
+      return list;
+    }
+
+    return list
+      .filter(p =>
+        !p.storeId ||
+        this.idsMatch(p.storeId, selected) ||
+        p.storeStocks.some(s => this.idsMatch(s.storeId, selected)) ||
+        (p.storeOverrides && p.storeOverrides.some((o: any) => this.idsMatch(o.storeId, selected)))
+      )
+      .map(p => {
+        const matched = p.storeStocks.find(s => this.idsMatch(s.storeId, selected));
+        const stockLevel = matched ? matched.quantityOnHand : 0;
+        const quantityReserved = matched ? matched.quantityReserved : 0;
+        const quantityAvailable = matched ? matched.quantityAvailable : 0;
+        const threshold = (matched && matched.reorderPoint > 0) ? matched.reorderPoint : (p.lowStockThreshold || 15);
+        const stockStatus: 'OPTIMAL' | 'LOW' | 'OUT' =
+          stockLevel <= 0 ? 'OUT' : stockLevel <= threshold ? 'LOW' : 'OPTIMAL';
+
+        let effectivePrice = p.price;
+        if (p.storeOverrides) {
+          const over = p.storeOverrides.find((o: any) => this.idsMatch(o.storeId, selected) && o.isActive);
+          if (over) effectivePrice = over.price;
+        }
+        const marginPct = effectivePrice > 0 ? Math.round(((effectivePrice - (p.cost || 0)) / effectivePrice) * 100) : 0;
+
+        return {
+          ...p,
+          price: effectivePrice,
+          marginPct,
+          stockLevel,
+          quantityReserved,
+          quantityAvailable,
+          lowStockThreshold: threshold,
+          stockStatus,
+          storeStocks: matched ? [matched] : []
+        };
+      });
+  });
+
   // Computed Metrics
   public totalActiveSkus = computed(() => {
-    return this.products().length;
+    return this.storeScopedProducts().length;
   });
 
   public totalValuationCost = computed(() => {
-    return this.products().reduce((acc, p) => acc + ((p.cost || 0) * (p.stockLevel || 0)), 0);
+    return this.storeScopedProducts().reduce((acc, p) => acc + ((p.cost || 0) * (p.stockLevel || 0)), 0);
   });
 
   public totalValuationRetail = computed(() => {
-    return this.products().reduce((acc, p) => acc + ((p.price || 0) * (p.stockLevel || 0)), 0);
+    return this.storeScopedProducts().reduce((acc, p) => acc + ((p.price || 0) * (p.stockLevel || 0)), 0);
   });
 
   public lowStockCount = computed(() => {
-    return this.products().filter(p => p.stockStatus === 'LOW').length;
+    return this.storeScopedProducts().filter(p => p.stockStatus === 'LOW').length;
   });
 
   public outOfStockCount = computed(() => {
-    return this.products().filter(p => p.stockStatus === 'OUT').length;
+    return this.storeScopedProducts().filter(p => p.stockStatus === 'OUT').length;
   });
 
   public categoryCounts = computed(() => {
-    const counts: Record<string, number> = { ALL: this.products().length };
-    for (const p of this.products()) {
+    const counts: Record<string, number> = { ALL: this.storeScopedProducts().length };
+    for (const p of this.storeScopedProducts()) {
       const cat = p.cat || 'General';
       counts[cat] = (counts[cat] || 0) + 1;
     }
@@ -83,7 +136,7 @@ export class ProductsComponent implements OnInit {
     const cat = this.selectedCategory();
     const stock = this.stockFilter();
 
-    return this.products().filter(p => {
+    return this.storeScopedProducts().filter(p => {
       const matchesQuery = !q ||
         (p.n && p.n.toLowerCase().includes(q)) ||
         (p.sku && p.sku.toLowerCase().includes(q)) ||
@@ -92,9 +145,8 @@ export class ProductsComponent implements OnInit {
 
       const matchesCat = cat === 'ALL' || p.cat === cat || p.categoryId === cat;
       const matchesStock = stock === 'ALL' || p.stockStatus === stock;
-      const matchesStore = this.selectedStore() === 'ALL' || p.storeId === this.selectedStore() || (p.storeOverrides && p.storeOverrides.some((o: any) => o.storeId === this.selectedStore()));
 
-      return matchesQuery && matchesCat && matchesStock && matchesStore;
+      return matchesQuery && matchesCat && matchesStock;
     });
   });
 
@@ -173,14 +225,20 @@ export class ProductsComponent implements OnInit {
     this.isLoading.set(true);
     this.errorMessage.set(null);
     try {
-      const data = await this.productService.getProducts();
+      const data = await this.productService.getProducts(1, 100);
       const items = data.items || data;
       const user = this.authService.currentUser();
       const cats = this.categories();
 
       let filteredItems = items;
       if (user && (user.role === 'STORE_MANAGER' || user.role === 'SUPERVISOR')) {
-        filteredItems = Array.isArray(items) ? items.filter((p: any) => p.storeId === null || p.storeId === user.store) : [];
+        filteredItems = Array.isArray(items)
+          ? items.filter((p: any) =>
+              !p.storeId ||
+              this.idsMatch(p.storeId, user.store) ||
+              (Array.isArray(p.storeStocks) && p.storeStocks.some((s: any) => this.idsMatch(s.storeId, user.store)))
+            )
+          : [];
       }
 
       if (Array.isArray(filteredItems) && filteredItems.length > 0) {
@@ -204,13 +262,38 @@ export class ProductsComponent implements OnInit {
       let cost = p.costPrice || p.cost || 0;
 
       if (user?.store && p.storeOverrides) {
-        const over = p.storeOverrides.find((o: any) => o.storeId === user.store && o.isActive);
+        const over = p.storeOverrides.find((o: any) => this.idsMatch(o.storeId, user.store) && o.isActive);
         if (over) effectivePrice = over.price;
       }
 
       const marginPct = effectivePrice > 0 ? Math.round(((effectivePrice - cost) / effectivePrice) * 100) : 0;
-      const stockLevel = p.stockLevel !== undefined ? p.stockLevel : (p.stock !== undefined ? p.stock : 0);
-      const stockStatus: 'OPTIMAL' | 'LOW' | 'OUT' = stockLevel <= 0 ? 'OUT' : stockLevel < 15 ? 'LOW' : 'OPTIMAL';
+      const storeStocks: ProductStoreStock[] = Array.isArray(p.storeStocks)
+        ? p.storeStocks.map((s: any) => ({
+            storeId: s.storeId,
+            storeName: s.storeName || 'Store Branch',
+            storeCode: s.storeCode || '',
+            quantityOnHand: s.quantityOnHand ?? 0,
+            quantityReserved: s.quantityReserved ?? 0,
+            quantityAvailable: s.quantityAvailable ?? (s.quantityOnHand ?? 0) - (s.quantityReserved ?? 0),
+            reorderPoint: s.reorderPoint ?? 0
+          }))
+        : [];
+
+      const computedStockFromStores = storeStocks.reduce((sum, s) => sum + (s.quantityOnHand || 0), 0);
+      const stockLevel = p.stockLevel !== undefined && p.stockLevel !== null
+        ? p.stockLevel
+        : (storeStocks.length > 0 ? computedStockFromStores : (p.stock !== undefined ? p.stock : 0));
+      const quantityReserved = p.quantityReserved !== undefined && p.quantityReserved !== null
+        ? p.quantityReserved
+        : storeStocks.reduce((sum, s) => sum + (s.quantityReserved || 0), 0);
+      const quantityAvailable = p.quantityAvailable !== undefined && p.quantityAvailable !== null
+        ? p.quantityAvailable
+        : Math.max(0, stockLevel - quantityReserved);
+      const lowStockThreshold = p.lowStockThreshold !== undefined && p.lowStockThreshold > 0
+        ? p.lowStockThreshold
+        : 15;
+      const stockStatus: 'OPTIMAL' | 'LOW' | 'OUT' =
+        stockLevel <= 0 ? 'OUT' : stockLevel <= lowStockThreshold ? 'LOW' : 'OPTIMAL';
 
       // Barcode extraction
       let barcodeStr = p.barcode || '';
@@ -232,9 +315,11 @@ export class ProductsComponent implements OnInit {
         barcode: barcodeStr || '—',
         marginPct: marginPct,
         stockLevel: stockLevel,
+        quantityReserved: quantityReserved,
+        quantityAvailable: quantityAvailable,
+        lowStockThreshold: lowStockThreshold,
         stockStatus: stockStatus,
-        downtownStock: p.downtownStock !== undefined ? p.downtownStock : stockLevel,
-        westsideStock: p.westsideStock !== undefined ? p.westsideStock : 0,
+        storeStocks: storeStocks,
         fastGridTile: p.fastGridTile || 'Disabled',
         department: catObj ? catObj.name : (p.department || 'Front Counter'),
         imageUrl: p.imageUrl || null

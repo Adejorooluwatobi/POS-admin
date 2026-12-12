@@ -353,11 +353,11 @@
 
                 <!-- Stock Level -->
                 <td>
-                  <div style="display: flex; flex-direction: column; gap: 4px; width: 110px;">
-                    <div style="display: flex; align-items: center; justify-content: space-between; font-size: 11px;">
+                  <div style="display: flex; flex-direction: column; gap: 4px; width: 130px;">
+                    <div style="display: flex; align-items: center; justify-content: space-between; font-size: 11px; gap: 6px;">
                       <span class="mono" style="font-weight: 700;"
                             [style.color]="p.stockStatus === 'OUT' ? 'var(--red)' : p.stockStatus === 'LOW' ? 'var(--amber)' : 'var(--text)'">
-                        {{ p.stockLevel }} units
+                        {{ p.stockLevel | number }} units
                       </span>
                       <span class="badge" [ngClass]="{
                         'badge-green': p.stockStatus === 'OPTIMAL',
@@ -377,15 +377,22 @@
 
                 <!-- Multi-Store Allocation -->
                 <td>
-                  <div style="display: flex; flex-direction: column; gap: 2px; font-size: 11px;" class="mono">
-                    <div style="display: flex; align-items: center; gap: 5px;">
-                      <span style="width: 5px; height: 5px; border-radius: 50%; background: var(--green);"></span>
-                      <span style="font-weight: 600; color: var(--text);">Assigned: {{ p.downtownStock }}</span>
-                    </div>
-                    <div style="display: flex; align-items: center; gap: 5px; color: var(--text3); font-size: 10px;">
-                      <span style="width: 5px; height: 5px; border-radius: 50%; background: var(--text3);"></span>
-                      <span>Branch: {{ p.westsideStock }}</span>
-                    </div>
+                  <div style="display: flex; flex-direction: column; gap: 3px; font-size: 11px;" class="mono">
+                    @if (p.storeStocks && p.storeStocks.length > 0) {
+                      @for (st of p.storeStocks; track st.storeId) {
+                        <div style="display: flex; align-items: center; gap: 5px;">
+                          <span style="width: 5px; height: 5px; border-radius: 50%; flex-shrink: 0;"
+                                [style.background]="st.quantityOnHand > 0 ? 'var(--green)' : 'var(--red)'"></span>
+                          <span style="font-weight: 600; color: var(--text);">{{ st.storeName }}:</span>
+                          <span style="color: var(--text2);">{{ st.quantityOnHand | number }}</span>
+                        </div>
+                      }
+                    } @else {
+                      <div style="display: flex; align-items: center; gap: 5px; color: var(--text3); font-size: 10.5px;">
+                        <span style="width: 5px; height: 5px; border-radius: 50%; background: var(--text3);"></span>
+                        <span>No store stock</span>
+                      </div>
+                    }
                   </div>
                 </td>
 
