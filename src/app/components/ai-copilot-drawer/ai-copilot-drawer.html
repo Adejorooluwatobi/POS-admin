@@ -1,0 +1,1388 @@
+@if (aiService.isCopilotOpen()) {
+
+  <!-- Minimized Floating Pill (Non-Blocking) -->
+  @if (isMinimized()) {
+    <div (click)="toggleMinimize()"
+         style="position:fixed;bottom:20px;right:20px;z-index:995;background:var(--surface);border:1.5px solid var(--accent);border-radius:999px;padding:9px 16px;box-shadow:0 10px 28px rgba(0,0,0,0.22);display:flex;align-items:center;gap:10px;cursor:pointer;">
+      <span style="font-size:15px;">✨</span>
+      <span style="font-size:12.5px;font-weight:800;color:var(--text);">RetailOS AI Agent</span>
+      @if (isAllCloudExhausted()) {
+        <span style="font-size:9.5px;font-weight:700;padding:2px 7px;border-radius:8px;background:rgba(239,68,68,0.16);color:#ef4444;">🔴 Tokens Out</span>
+      } @else if (aiService.systemStatus()?.hasApiKeyConfigured) {
+        <span style="font-size:9.5px;font-weight:700;padding:2px 7px;border-radius:8px;background:rgba(16,185,129,0.16);color:#10b981;">🟢 Live</span>
+      }
+      <button type="button" (click)="aiService.isCopilotOpen.set(false); $event.stopPropagation()"
+              style="background:none;border:none;color:var(--text3);cursor:pointer;font-size:13px;padding:0 2px;">✕</button>
+    </div>
+  } @else {
+    <!-- Non-Blocking Floating, Draggable & Resizable RetailOS AI Agent Window (NO blurred backdrop!) -->
+    <aside [style.left.px]="windowX()"
+           [style.top.px]="windowY()"
+           [style.width.px]="windowWidth()"
+           [style.height.px]="windowHeight()"
+           style="position:fixed;background:var(--surface);border:1.5px solid var(--border);border-radius:14px;box-shadow:0 18px 48px rgba(0,0,0,0.26);z-index:995;display:flex;flex-direction:column;overflow:hidden;">
+
+      <!-- Draggable Window Top Header -->
+      <div (mousedown)="startDrag($event)"
+           style="padding:10px 12px;border-bottom:1px solid var(--border);background:var(--surface2);display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:grab;user-select:none;">
+        <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+          <button type="button"
+                  (click)="toggleHistorySidebar()"
+                  class="btn btn-secondary"
+                  [style.borderColor]="showHistorySidebar() ? 'var(--accent)' : 'var(--border)'"
+                  [style.color]="showHistorySidebar() ? 'var(--accent)' : 'var(--text)'"
+                  style="width:28px;height:28px;padding:0;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:13px;flex-shrink:0;"
+                  title="Toggle Chat History Sidebar">
+            ☰
+          </button>
+
+          <div style="width:28px;height:28px;border-radius:8px;background:rgba(79,70,229,0.14);border:1px solid rgba(79,70,229,0.3);color:var(--accent);display:flex;align-items:center;justify-content:center;font-weight:900;font-size:13px;flex-shrink:0;">
+            ✨
+          </div>
+
+          <div style="min-width:0;">
+            <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+              <span style="font-size:13px;font-weight:800;color:var(--text);white-space:nowrap;">RetailOS AI</span>
+              @if (isAllCloudExhausted() || aiService.systemStatus()?.allCloudQuotasExhausted) {
+                <span style="font-size:9px;font-weight:800;padding:2px 6px;border-radius:8px;background:rgba(239,68,68,0.16);color:#ef4444;border:1px solid rgba(239,68,68,0.4);white-space:nowrap;">
+                  🔴 Tokens Exhausted
+                </span>
+              } @else if (selectedProvider() === 'Offline') {
+                <span style="font-size:9px;font-weight:700;padding:2px 6px;border-radius:8px;background:rgba(245,158,11,0.16);color:#d97706;border:1px solid rgba(245,158,11,0.35);white-space:nowrap;">
+                  🟡 Offline ML.NET
+                </span>
+              } @else if (aiService.systemStatus()?.hasApiKeyConfigured && !aiService.systemStatus()?.isFailoverActive) {
+                <span style="font-size:9px;font-weight:700;padding:2px 6px;border-radius:8px;background:rgba(16,185,129,0.16);color:#10b981;border:1px solid rgba(16,185,129,0.35);white-space:nowrap;">
+                  🟢 {{ selectedProvider() === 'Auto' ? (aiService.systemStatus()?.effectiveProvider || 'Gemini') : selectedProvider() }} Live
+                </span>
+              } @else if (aiService.systemStatus()?.hasApiKeyConfigured && aiService.systemStatus()?.isFailoverActive) {
+                <span style="font-size:9px;font-weight:700;padding:2px 6px;border-radius:8px;background:rgba(249,115,22,0.16);color:#f97316;border:1px solid rgba(249,115,22,0.35);white-space:nowrap;"
+                      [title]="aiService.systemStatus()?.failoverReason || 'Automatic failover active'">
+                  🟠 {{ aiService.systemStatus()?.effectiveProvider || 'Groq' }} Failover
+                </span>
+              } @else {
+                <span style="font-size:9px;font-weight:700;padding:2px 6px;border-radius:8px;background:rgba(245,158,11,0.16);color:#d97706;border:1px solid rgba(245,158,11,0.35);white-space:nowrap;">
+                  🟡 Offline ML.NET
+                </span>
+              }
+            </div>
+          </div>
+        </div>
+
+        <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+          <!-- Model / Provider Selector -->
+          <select [ngModel]="selectedProvider()"
+                  (ngModelChange)="setPreferredProvider($event)"
+                  class="inp"
+                  title="Choose AI Model / Engine"
+                  style="height:26px;font-size:10.5px;font-weight:700;padding:0 6px;border-radius:7px;background:var(--surface);width:auto;max-width:132px;cursor:pointer;">
+            <option value="Auto">⚡ Auto (Gemini→Groq)</option>
+            <option value="Gemini">
+              {{ getProviderOption('Gemini')?.isQuotaExhausted ? '🔴 Gemini (Out)' : (getProviderOption('Gemini')?.isConfigured ? '🟢 Gemini 3.5' : '⚪ Gemini') }}
+            </option>
+            <option value="Groq">
+              {{ getProviderOption('Groq')?.isQuotaExhausted ? '🔴 Groq (Out)' : (getProviderOption('Groq')?.isConfigured ? '🟢 Groq 120B' : '⚪ Groq') }}
+            </option>
+            <option value="Offline">🟡 Offline ML.NET</option>
+          </select>
+
+          @if (isTtsSupported) {
+            <button type="button"
+                    (click)="toggleAutoReadReplies()"
+                    class="btn btn-secondary"
+                    [style.borderColor]="autoReadReplies() ? 'var(--accent)' : 'var(--border)'"
+                    [style.background]="autoReadReplies() ? 'rgba(79,70,229,0.14)' : 'var(--surface)'"
+                    [style.color]="autoReadReplies() ? 'var(--accent)' : 'var(--text)'"
+                    style="width:26px;height:26px;padding:0;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:12px;"
+                    [title]="autoReadReplies() ? 'Auto-Read Replies ON (Click to mute)' : 'Auto-Read Replies OFF (Click to speak AI replies automatically)'">
+              {{ autoReadReplies() ? '🔊' : '🔈' }}
+            </button>
+          }
+
+          <button type="button"
+                  (click)="showMlStudio.set(!showMlStudio())"
+                  class="btn btn-secondary"
+                  [style.borderColor]="showMlStudio() ? 'var(--accent)' : 'var(--border)'"
+                  style="width:26px;height:26px;padding:0;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:12px;"
+                  title="ML.NET Studio & Provider Status">
+            🧠
+          </button>
+
+          <button type="button"
+                  (click)="toggleExpand()"
+                  class="btn btn-secondary"
+                  style="width:26px;height:26px;padding:0;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:12px;"
+                  [title]="isExpanded() ? 'Restore floating size' : 'Expand workspace'">
+            {{ isExpanded() ? '⤡' : '⤢' }}
+          </button>
+
+          <button type="button"
+                  (click)="toggleMinimize()"
+                  class="btn btn-secondary"
+                  style="width:26px;height:26px;padding:0;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:12px;"
+                  title="Minimize to corner pill">
+            —
+          </button>
+
+          <button type="button"
+                  (click)="aiService.isCopilotOpen.set(false)"
+                  class="btn btn-secondary"
+                  style="width:26px;height:26px;padding:0;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:12px;"
+                  title="Close">
+            ✕
+          </button>
+        </div>
+      </div>
+
+      <!-- Real-Time Token / Quota Exhaustion Alert Banner -->
+      @if (quotaAlertBanner()) {
+        <div style="padding:8px 12px;border-bottom:1px solid var(--border);font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;"
+             [style.background]="isAllCloudExhausted() ? 'rgba(239,68,68,0.14)' : 'rgba(249,115,22,0.14)'"
+             [style.color]="isAllCloudExhausted() ? '#dc2626' : '#ea580c'">
+          <span style="display:flex;align-items:center;gap:6px;">
+            <span>{{ isAllCloudExhausted() ? '🔴' : '⚠️' }}</span>
+            <span>{{ quotaAlertBanner() }}</span>
+          </span>
+          <div style="display:flex;align-items:center;gap:5px;">
+            @if (selectedProvider() !== 'Groq' && !getProviderOption('Groq')?.isQuotaExhausted && getProviderOption('Groq')?.isConfigured) {
+              <button type="button" (click)="setPreferredProvider('Groq')"
+                      style="font-size:10px;padding:3px 8px;border-radius:6px;border:1px solid currentColor;background:transparent;color:inherit;cursor:pointer;font-weight:700;">
+                Switch to Groq
+              </button>
+            }
+            @if (selectedProvider() !== 'Gemini' && !getProviderOption('Gemini')?.isQuotaExhausted && getProviderOption('Gemini')?.isConfigured) {
+              <button type="button" (click)="setPreferredProvider('Gemini')"
+                      style="font-size:10px;padding:3px 8px;border-radius:6px;border:1px solid currentColor;background:transparent;color:inherit;cursor:pointer;font-weight:700;">
+                Switch to Gemini
+              </button>
+            }
+            <button type="button" (click)="retryCloudProvidersNow()"
+                    style="font-size:10px;padding:3px 8px;border-radius:6px;border:1px solid currentColor;background:transparent;color:inherit;cursor:pointer;font-weight:700;">
+              ↻ Retry Cloud
+            </button>
+          </div>
+        </div>
+      }
+
+      <!-- Two-Column Workspace: Optional Chat History Sidebar + Main Chat Pane -->
+      <div style="flex:1;display:flex;min-height:0;overflow:hidden;">
+
+        <!-- Collapsible Chat History Sidebar -->
+        @if (showHistorySidebar()) {
+          <div style="width:215px;flex-shrink:0;border-right:1px solid var(--border);background:var(--surface2);display:flex;flex-direction:column;overflow:hidden;">
+            <div style="padding:10px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:7px;">
+              <button type="button"
+                      (click)="startNewChat()"
+                      class="btn btn-primary"
+                      style="width:100%;font-size:11px;padding:6px 10px;border-radius:8px;font-weight:700;justify-content:center;">
+                ＋ New Chat
+              </button>
+              <input type="text"
+                     [ngModel]="historySearchQuery()"
+                     (ngModelChange)="historySearchQuery.set($event)"
+                     placeholder="Search history..."
+                     class="inp"
+                     style="height:28px;font-size:11px;border-radius:7px;background:var(--surface);" />
+            </div>
+
+            <div style="flex:1;overflow-y:auto;padding:8px;display:flex;flex-direction:column;gap:5px;">
+              @if (filteredChatSessions().length === 0) {
+                <div style="padding:16px 8px;text-align:center;font-size:11px;color:var(--text3);">
+                  No saved chats yet. Your conversations will appear here automatically.
+                </div>
+              } @else {
+                @for (sess of filteredChatSessions(); track sess.id) {
+                  <div (click)="loadChatSession(sess)"
+                       style="padding:8px 9px;border-radius:8px;cursor:pointer;border:1px solid transparent;display:flex;flex-direction:column;gap:3px;transition:background 0.15s;"
+                       [style.background]="activeSessionId() === sess.id ? 'rgba(79,70,229,0.12)' : 'var(--surface)'"
+                       [style.borderColor]="activeSessionId() === sess.id ? 'var(--accent)' : 'var(--border)'">
+                    <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:4px;">
+                      <span style="font-size:11px;font-weight:700;color:var(--text);line-height:1.3;word-break:break-word;">
+                        {{ sess.title }}
+                      </span>
+                      <button type="button"
+                              (click)="deleteChatSession(sess.id, $event)"
+                              title="Delete chat"
+                              style="background:none;border:none;color:var(--text3);cursor:pointer;font-size:10px;padding:0 2px;flex-shrink:0;">
+                        ✕
+                      </button>
+                    </div>
+                    <div style="font-size:9.5px;color:var(--text3);display:flex;justify-content:space-between;">
+                      <span>{{ formatSessionTime(sess.updatedAt) }}</span>
+                      <span>{{ sess.messages.length }} msgs</span>
+                    </div>
+                  </div>
+                }
+              }
+            </div>
+          </div>
+        }
+
+        <!-- Main Chat Column -->
+        <div style="flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden;">
+
+    <!-- Collapsible ML.NET Custom Model Training & Multi-Provider Panel -->
+    @if (showMlStudio()) {
+      <div style="padding:12px 16px;background:var(--surface2);border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:10px;font-size:11.5px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <span style="font-weight:800;color:var(--accent);text-transform:uppercase;font-size:10px;letter-spacing:0.05em;">
+            Custom C# ML.NET Models (Trained on Your POS Data)
+          </span>
+          <span class="mono" style="font-size:10px;color:var(--text3);">~10 MB Memory</span>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
+          <div style="padding:9px;border-radius:10px;background:var(--surface);border:1px solid var(--border);display:flex;flex-direction:column;gap:5px;">
+            <div style="font-weight:700;color:var(--text);font-size:11px;">Product Categorizer</div>
+            <div class="mono" style="font-size:9.5px;color:#10b981;word-break:break-all;">product-categorizer.zip</div>
+            <button type="button"
+                    (click)="trainMlModel('categorizer')"
+                    [disabled]="isTrainingMl()"
+                    class="btn btn-primary"
+                    style="font-size:10px;padding:5px 8px;border-radius:6px;justify-content:center;margin-top:auto;">
+              {{ isTrainingMl() ? 'Training...' : 'Re-Train' }}
+            </button>
+          </div>
+
+          <div style="padding:9px;border-radius:10px;background:var(--surface);border:1px solid var(--border);display:flex;flex-direction:column;gap:5px;">
+            <div style="font-weight:700;color:var(--text);font-size:11px;">Stockout Forecaster</div>
+            <div class="mono" style="font-size:9.5px;color:#10b981;word-break:break-all;">demand-forecaster.zip</div>
+            <button type="button"
+                    (click)="trainMlModel('forecaster')"
+                    [disabled]="isTrainingMl()"
+                    class="btn btn-primary"
+                    style="font-size:10px;padding:5px 8px;border-radius:6px;justify-content:center;margin-top:auto;">
+              {{ isTrainingMl() ? 'Training...' : 'Re-Train' }}
+            </button>
+          </div>
+
+          <div style="padding:9px;border-radius:10px;background:var(--surface);border:1px solid var(--border);display:flex;flex-direction:column;gap:5px;">
+            <div style="font-weight:700;color:var(--text);font-size:11px;">Intent Classifier</div>
+            <div class="mono" style="font-size:9.5px;color:#10b981;word-break:break-all;">intent-classifier.zip</div>
+            <button type="button"
+                    (click)="trainMlModel('intent')"
+                    [disabled]="isTrainingMl()"
+                    class="btn btn-primary"
+                    style="font-size:10px;padding:5px 8px;border-radius:6px;justify-content:center;margin-top:auto;">
+              {{ isTrainingMl() ? 'Training...' : 'Re-Train' }}
+            </button>
+          </div>
+        </div>
+
+        @if (aiService.systemStatus()?.availableProviders) {
+          <div style="font-size:10.5px;color:var(--text3);display:flex;flex-direction:column;gap:5px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <span style="font-weight:700;">Live LLM Failover Chain:</span>
+              <span class="mono" style="font-size:10px;color:var(--text2);">
+                {{ aiService.systemStatus()?.fallbackChain?.length ? (aiService.systemStatus().fallbackChain.join(' → ') + ' → ML.NET') : 'Offline ML.NET Only' }}
+              </span>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;">
+              @for (p of aiService.systemStatus().availableProviders; track p.name) {
+                <span style="padding:2px 6px;border-radius:6px;border:1px solid var(--border);background:var(--surface);font-size:10px;display:inline-flex;align-items:center;gap:4px;"
+                      [style.borderColor]="p.isQuotaExhausted ? '#ef4444' : (p.isActive && p.isConfigured ? '#10b981' : (p.isConfigured ? 'var(--accent)' : 'var(--border)'))"
+                      [style.color]="p.isQuotaExhausted ? '#ef4444' : (p.isConfigured ? 'var(--text)' : 'var(--text3)')"
+                      [title]="p.quotaStatusMessage || p.notes">
+                  <span>{{ p.isQuotaExhausted ? '🔴' : (p.isConfigured ? '🟢' : '⚪') }}</span>
+                  <span>{{ p.name }}</span>
+                  <span style="opacity:0.8;">({{ p.isQuotaExhausted ? 'Quota Out' : (p.isConfigured ? 'Ready' : 'Key Not Set') }})</span>
+                </span>
+              }
+            </div>
+          </div>
+        }
+      </div>
+    }
+
+    <!-- Quick Retail Agent Preset Chips -->
+    <div style="padding:10px 16px;border-bottom:1px solid var(--border);display:flex;flex-wrap:wrap;gap:6px;background:var(--surface);">
+      <span style="font-size:10px;font-weight:700;color:var(--text3);width:100%;text-transform:uppercase;">Quick Actions:</span>
+      @if (contextService.isSuperAdmin()) {
+        <button type="button"
+                (click)="usePreset('Can I see the list of registered companies and tenants on this app?')"
+                style="font-size:10.5px;padding:4px 9px;border-radius:12px;border:1px solid var(--border);background:var(--surface2);color:var(--text);cursor:pointer;font-weight:600;">
+          🏢 Registered Tenants
+        </button>
+      } @else {
+        <button type="button"
+                (click)="usePreset('Show my store branches')"
+                style="font-size:10.5px;padding:4px 9px;border-radius:12px;border:1px solid var(--border);background:var(--surface2);color:var(--text);cursor:pointer;font-weight:600;">
+          🏪 My Store Branches
+        </button>
+      }
+      <button type="button"
+              (click)="usePreset('Can you tell me how many giftcards we have, active and inactive, and their balances?')"
+              style="font-size:10.5px;padding:4px 9px;border-radius:12px;border:1px solid var(--border);background:var(--surface2);color:var(--text);cursor:pointer;font-weight:600;">
+        💳 Gift Card Balances &amp; Counts
+      </button>
+      @if (!contextService.isSuperAdmin()) {
+        <button type="button"
+                (click)="usePreset('Create a new product')"
+                style="font-size:10.5px;padding:4px 9px;border-radius:12px;border:1px solid var(--border);background:var(--surface2);color:var(--text);cursor:pointer;font-weight:600;">
+          ➕ Create Product
+        </button>
+      } @else {
+        <button type="button"
+                (click)="usePreset('Compare transactions across all stores and tell me which store performs better')"
+                style="font-size:10.5px;padding:4px 9px;border-radius:12px;border:1px solid var(--border);background:var(--surface2);color:var(--text);cursor:pointer;font-weight:600;">
+          🏆 Compare Stores
+        </button>
+      }
+      <button type="button"
+              (click)="usePreset('Check current inventory levels')"
+              style="font-size:10.5px;padding:4px 9px;border-radius:12px;border:1px solid var(--border);background:var(--surface2);color:var(--text);cursor:pointer;font-weight:600;">
+        📦 Live Inventory
+      </button>
+    </div>
+
+    <!-- Action Feedback Toast Banner -->
+    @if (actionFeedback()) {
+      <div style="padding:10px 16px;background:rgba(16,185,129,0.14);border-bottom:1px solid rgba(16,185,129,0.3);color:#10b981;font-size:11.5px;font-weight:700;display:flex;align-items:center;justify-content:space-between;">
+        <span>{{ actionFeedback() }}</span>
+        <button type="button" (click)="actionFeedback.set(null)" style="background:none;border:none;color:inherit;cursor:pointer;">✕</button>
+      </div>
+    }
+
+    <!-- Chat Messages & Interactive Action Cards Stream -->
+    <div style="flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:14px;">
+      @for (msg of messages(); track $index) {
+        <div style="display:flex;flex-direction:column;gap:8px;"
+             [style.alignItems]="msg.role === 'user' ? 'flex-end' : 'flex-start'">
+
+          <!-- Message Bubble -->
+          <div style="max-width:92%;padding:12px 14px;border-radius:14px;font-size:12.5px;line-height:1.55;"
+               [style.background]="msg.role === 'user' ? 'var(--accent)' : 'var(--surface2)'"
+               [style.color]="msg.role === 'user' ? '#fff' : 'var(--text)'"
+               [style.border]="msg.role === 'user' ? 'none' : '1px solid var(--border)'">
+            <div [innerHTML]="formatMarkdown(msg.text)"></div>
+
+            @if (msg.tools && msg.tools.length > 0) {
+              <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:4px;">
+                @for (t of msg.tools; track t) {
+                  <span class="mono" style="font-size:9.5px;padding:2px 6px;border-radius:6px;background:var(--surface);color:var(--accent);border:1px solid var(--border);">
+                    ⚡ {{ t }}
+                  </span>
+                }
+              </div>
+            }
+          </div>
+
+          <!-- Interactive Action Cards Rendered by C# Tools -->
+          @if (msg.actionCards && msg.actionCards.length > 0) {
+            <div style="width:100%;display:flex;flex-direction:column;gap:8px;">
+              @for (card of msg.actionCards; track card.title) {
+                <div style="padding:12px 14px;border-radius:12px;background:var(--surface);border:1.5px solid var(--border);display:flex;flex-direction:column;gap:8px;box-shadow:0 4px 12px rgba(0,0,0,0.06);">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                    <span style="font-size:12.5px;font-weight:800;color:var(--text);">{{ card.title }}</span>
+                    <span style="font-size:10px;font-weight:700;padding:2px 8px;border-radius:10px;background:rgba(79,70,229,0.12);color:var(--accent);">
+                      {{ card.statusBadge }}
+                    </span>
+                  </div>
+                  <div style="font-size:11.5px;color:var(--text2);">{{ card.subtitle }}</div>
+
+                  <!-- Inline Registered Tenants Table -->
+                  @if (card.cardType === 'TenantDirectory' && card.payload?.tenants?.length) {
+                    <div style="border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface2);">
+                      <table style="width:100%;border-collapse:collapse;font-size:11px;text-align:left;">
+                        <thead>
+                          <tr style="border-bottom:1px solid var(--border);color:var(--text3);font-size:9.5px;text-transform:uppercase;">
+                            <th style="padding:6px 8px;">Company</th>
+                            <th style="padding:6px 8px;">Slug</th>
+                            <th style="padding:6px 8px;">Email</th>
+                            <th style="padding:6px 8px;">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (t of card.payload.tenants; track t.id) {
+                            <tr style="border-bottom:1px solid var(--border);">
+                              <td style="padding:6px 8px;font-weight:700;color:var(--text);">{{ t.businessName }}</td>
+                              <td class="mono" style="padding:6px 8px;color:var(--text2);">{{ t.slug }}</td>
+                              <td style="padding:6px 8px;color:var(--text2);">{{ t.contactEmail }}</td>
+                              <td style="padding:6px 8px;">
+                                <span style="font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:6px;"
+                                      [style.background]="t.isActive ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)'"
+                                      [style.color]="t.isActive ? '#10b981' : 'var(--red)'">
+                                  {{ t.isActive ? 'ACTIVE' : 'SUSPENDED' }}
+                                </span>
+                              </td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  }
+
+                  <!-- Inline Store Branches Table -->
+                  @if (card.cardType === 'StoreDirectory' && card.payload?.stores?.length) {
+                    <div style="border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface2);">
+                      <table style="width:100%;border-collapse:collapse;font-size:11px;text-align:left;">
+                        <thead>
+                          <tr style="border-bottom:1px solid var(--border);color:var(--text3);font-size:9.5px;text-transform:uppercase;">
+                            <th style="padding:6px 8px;">Store Name</th>
+                            <th style="padding:6px 8px;">Code</th>
+                            <th style="padding:6px 8px;">City</th>
+                            <th style="padding:6px 8px;">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (s of card.payload.stores; track s.id) {
+                            <tr style="border-bottom:1px solid var(--border);">
+                              <td style="padding:6px 8px;font-weight:700;color:var(--text);">{{ s.name }}</td>
+                              <td class="mono" style="padding:6px 8px;color:var(--text2);">{{ s.code }}</td>
+                              <td style="padding:6px 8px;color:var(--text2);">{{ s.city }}</td>
+                              <td style="padding:6px 8px;">
+                                <span style="font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:6px;"
+                                      [style.background]="s.isActive ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)'"
+                                      [style.color]="s.isActive ? '#10b981' : 'var(--red)'">
+                                  {{ s.isActive ? 'ACTIVE' : 'INACTIVE' }}
+                                </span>
+                              </td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  }
+
+                  <!-- Inline Gift Card Balances Table -->
+                  @if (card.cardType === 'GiftCardBalanceList' && card.payload?.cards?.length) {
+                    <div style="border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface2);">
+                      <table style="width:100%;border-collapse:collapse;font-size:11px;text-align:left;">
+                        <thead>
+                          <tr style="border-bottom:1px solid var(--border);color:var(--text3);font-size:9.5px;text-transform:uppercase;">
+                            <th style="padding:6px 8px;">Card #</th>
+                            <th style="padding:6px 8px;">Balance</th>
+                            <th style="padding:6px 8px;">Initial</th>
+                            <th style="padding:6px 8px;">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (gc of card.payload.cards; track gc.id) {
+                            <tr style="border-bottom:1px solid var(--border);">
+                              <td class="mono" style="padding:6px 8px;font-weight:700;color:var(--text);">{{ gc.cardNumber }}</td>
+                              <td class="mono" style="padding:6px 8px;font-weight:800;color:var(--accent);">₦{{ gc.balance | number:'1.2-2' }}</td>
+                              <td class="mono" style="padding:6px 8px;color:var(--text2);">₦{{ gc.initialValue | number:'1.2-2' }}</td>
+                              <td style="padding:6px 8px;">
+                                <span style="font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:6px;"
+                                      [style.background]="gc.isActive ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)'"
+                                      [style.color]="gc.isActive ? '#10b981' : 'var(--red)'">
+                                  {{ gc.isActive ? 'ACTIVE' : 'BLOCKED' }}
+                                </span>
+                              </td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  }
+
+                  <!-- Inline Live Inventory Table -->
+                  @if (card.cardType === 'InventoryLedger' && card.payload?.items?.length) {
+                    <div style="border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface2);">
+                      <table style="width:100%;border-collapse:collapse;font-size:11px;text-align:left;">
+                        <thead>
+                          <tr style="border-bottom:1px solid var(--border);color:var(--text3);font-size:9.5px;text-transform:uppercase;">
+                            <th style="padding:6px 8px;">Product</th>
+                            <th style="padding:6px 8px;">Store</th>
+                            <th style="padding:6px 8px;">Avail</th>
+                            <th style="padding:6px 8px;">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (inv of card.payload.items.slice(0, 12); track inv.inventoryId) {
+                            <tr style="border-bottom:1px solid var(--border);">
+                              <td style="padding:6px 8px;font-weight:700;color:var(--text);">{{ inv.productName }}</td>
+                              <td style="padding:6px 8px;color:var(--text2);">{{ inv.storeName }}</td>
+                              <td class="mono" style="padding:6px 8px;font-weight:800;">{{ inv.quantityAvailable }}</td>
+                              <td style="padding:6px 8px;font-weight:700;"
+                                  [style.color]="inv.status === 'OUT' ? 'var(--red)' : (inv.status === 'LOW' ? '#f59e0b' : '#10b981')">
+                                {{ inv.status }}
+                              </td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  }
+
+                  <!-- Interactive Product Creation Mini-Form (Slot Filling) -->
+                  @if (card.cardType === 'ProductCreationWizard' && !card.payload?.wasCreated) {
+                    <div style="padding:10px;border-radius:10px;background:var(--surface2);border:1px solid var(--border);display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                      <div style="grid-column:span 2;">
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Product Name *</label>
+                        <input type="text" [(ngModel)]="inlineProductForm.name" placeholder="e.g. Peak Full Cream Milk 400g" class="inp" style="height:30px;font-size:11.5px;" />
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Selling Price (₦) *</label>
+                        <input type="number" [(ngModel)]="inlineProductForm.sellingPrice" placeholder="4500" class="inp mono" style="height:30px;font-size:11.5px;" />
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Cost Price (₦)</label>
+                        <input type="number" [(ngModel)]="inlineProductForm.costPrice" placeholder="Optional" class="inp mono" style="height:30px;font-size:11.5px;" />
+                      </div>
+                      <div style="grid-column:span 2;">
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Initial Store Stock Qty (Optional)</label>
+                        <input type="number" [(ngModel)]="inlineProductForm.initialStockQuantity" placeholder="e.g. 100 units" class="inp mono" style="height:30px;font-size:11.5px;" />
+                      </div>
+                    </div>
+                  }
+
+                  <!-- Interactive Inventory Update Mini-Form (Slot Filling) -->
+                  @if (card.cardType === 'InventoryUpdateWizard' && !card.payload?.wasUpdated) {
+                    <div style="padding:10px;border-radius:10px;background:var(--surface2);border:1px solid var(--border);display:grid;grid-template-columns:2fr 1fr 1fr;gap:8px;">
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Product / SKU *</label>
+                        <input type="text" [(ngModel)]="inlineInventoryForm.productNameOrSku" placeholder="Product name or SKU" class="inp" style="height:30px;font-size:11.5px;" />
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Qty *</label>
+                        <input type="number" [(ngModel)]="inlineInventoryForm.quantity" placeholder="50" class="inp mono" style="height:30px;font-size:11.5px;" />
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Mode</label>
+                        <select [(ngModel)]="inlineInventoryForm.mode" class="inp" style="height:30px;font-size:11.5px;">
+                          <option value="Add">Add (+)</option>
+                          <option value="Set">Set (=)</option>
+                        </select>
+                      </div>
+                    </div>
+                  }
+
+                  <!-- Inline Gift Card Delete Preview List -->
+                  @if (card.cardType === 'GiftCardDeleteDraft' && card.payload?.sampleCardNumbers?.length) {
+                    <div style="padding:8px 10px;border-radius:8px;background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.28);font-size:11px;display:flex;flex-wrap:wrap;gap:5px;">
+                      <span style="width:100%;font-weight:700;color:var(--red);font-size:10px;text-transform:uppercase;">Cards scheduled for permanent deletion:</span>
+                      @for (cn of card.payload.sampleCardNumbers; track cn) {
+                        <span class="mono" style="padding:2px 6px;border-radius:5px;background:var(--surface);border:1px solid rgba(239,68,68,0.25);color:var(--text);font-size:10.5px;font-weight:700;">
+                          {{ cn }}
+                        </span>
+                      }
+                      @if (card.payload.matchedCount > card.payload.sampleCardNumbers.length) {
+                        <span style="font-size:10.5px;color:var(--text3);align-self:center;">
+                          +{{ card.payload.matchedCount - card.payload.sampleCardNumbers.length }} more...
+                        </span>
+                      }
+                    </div>
+                  }
+
+                  <!-- Wave 1-3: Inline Customer Creation Wizard -->
+                  @if (card.cardType === 'CustomerCreationWizard' && !card.payload?.wasCreated) {
+                    <div style="padding:10px;border-radius:10px;background:var(--surface2);border:1px solid var(--border);display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">First Name *</label>
+                        <input type="text" [(ngModel)]="inlineCustomerForm.firstName" placeholder="e.g. Ada" class="inp" style="height:30px;font-size:11.5px;" />
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Last Name</label>
+                        <input type="text" [(ngModel)]="inlineCustomerForm.lastName" placeholder="e.g. Okafor" class="inp" style="height:30px;font-size:11.5px;" />
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Phone Number *</label>
+                        <input type="text" [(ngModel)]="inlineCustomerForm.phone" placeholder="08031234567" class="inp mono" style="height:30px;font-size:11.5px;" />
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Email Address</label>
+                        <input type="email" [(ngModel)]="inlineCustomerForm.email" placeholder="ada@mail.com" class="inp" style="height:30px;font-size:11.5px;" />
+                      </div>
+                    </div>
+                  }
+
+                  <!-- Wave 1-3: Inline Staff Creation Wizard -->
+                  @if (card.cardType === 'StaffCreationWizard' && !card.payload?.wasCreated) {
+                    <div style="padding:10px;border-radius:10px;background:var(--surface2);border:1px solid var(--border);display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">First Name *</label>
+                        <input type="text" [(ngModel)]="inlineStaffForm.firstName" placeholder="e.g. Tunde" class="inp" style="height:30px;font-size:11.5px;" />
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Last Name *</label>
+                        <input type="text" [(ngModel)]="inlineStaffForm.lastName" placeholder="e.g. Bakare" class="inp" style="height:30px;font-size:11.5px;" />
+                      </div>
+                      <div style="grid-column:span 2;">
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Login Email *</label>
+                        <input type="email" [(ngModel)]="inlineStaffForm.email" placeholder="tunde@store.com" class="inp" style="height:30px;font-size:11.5px;" />
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Role</label>
+                        <select [(ngModel)]="inlineStaffForm.roleName" class="inp" style="height:30px;font-size:11.5px;">
+                          @for (r of (card.payload?.availableRoles || ['StoreManager', 'Manager', 'Supervisor', 'Cashier']); track r) {
+                            <option [value]="r">{{ r }}</option>
+                          }
+                        </select>
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Assigned Store</label>
+                        <select [(ngModel)]="inlineStaffForm.storeName" class="inp" style="height:30px;font-size:11.5px;">
+                          <option value="">All / Auto Store</option>
+                          @for (st of (card.payload?.availableStores || []); track st) {
+                            <option [value]="st">{{ st }}</option>
+                          }
+                        </select>
+                      </div>
+                      <div style="grid-column:span 2;font-size:10px;color:#10b981;font-weight:600;">
+                        🔐 A secure one-time Temporary Login Password &amp; 4-digit POS PIN will be auto-generated on confirmation.
+                      </div>
+                    </div>
+                  }
+
+                  <!-- One-Time Staff Credentials Box (Shown ONCE after Staff Creation / Password Reset) -->
+                  @if (card.cardType === 'StaffCredentialsCard' && card.payload?.generatedPassword) {
+                    <div style="padding:10px 12px;border-radius:10px;background:rgba(16,185,129,0.10);border:1.5px dashed rgba(16,185,129,0.5);display:flex;flex-direction:column;gap:6px;">
+                      <div style="font-size:10px;font-weight:800;color:#10b981;text-transform:uppercase;letter-spacing:0.04em;">
+                        🔐 One-Time Credentials — Hand to Staff Member Now
+                      </div>
+                      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                        <div style="padding:6px 8px;border-radius:6px;background:var(--surface);border:1px solid var(--border);">
+                          <div style="font-size:9px;color:var(--text3);text-transform:uppercase;">Temp Password</div>
+                          <div class="mono" style="font-size:12px;font-weight:800;color:var(--text);">{{ card.payload.generatedPassword }}</div>
+                        </div>
+                        @if (card.payload.generatedPin) {
+                          <div style="padding:6px 8px;border-radius:6px;background:var(--surface);border:1px solid var(--border);">
+                            <div style="font-size:9px;color:var(--text3);text-transform:uppercase;">POS 4-Digit PIN</div>
+                            <div class="mono" style="font-size:12px;font-weight:800;color:var(--accent);">{{ card.payload.generatedPin }}</div>
+                          </div>
+                        }
+                      </div>
+                      <div style="font-size:10px;color:var(--text2);">
+                        Login Email: <strong class="mono">{{ card.payload.email }}</strong> • Required to change password on first login.
+                      </div>
+                    </div>
+                  }
+
+                  <!-- Inline Store Creation Wizard -->
+                  @if (card.cardType === 'StoreCreationWizard' && !card.payload?.wasCreated) {
+                    <div style="padding:10px;border-radius:10px;background:var(--surface2);border:1px solid var(--border);display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Store Name *</label>
+                        <input type="text" [(ngModel)]="inlineStoreForm.name" placeholder="e.g. Lekki Phase 1 Branch" class="inp" style="height:30px;font-size:11.5px;" />
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">City *</label>
+                        <input type="text" [(ngModel)]="inlineStoreForm.city" placeholder="Lagos" class="inp" style="height:30px;font-size:11.5px;" />
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Address</label>
+                        <input type="text" [(ngModel)]="inlineStoreForm.address" placeholder="Plot 10 Admiralty Way" class="inp" style="height:30px;font-size:11.5px;" />
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Store Code</label>
+                        <input type="text" [(ngModel)]="inlineStoreForm.code" placeholder="Auto" class="inp mono" style="height:30px;font-size:11.5px;" />
+                      </div>
+                    </div>
+                  }
+
+                  <!-- Inline Promotion Creation Wizard -->
+                  @if (card.cardType === 'PromotionCreationWizard' && !card.payload?.wasCreated) {
+                    <div style="padding:10px;border-radius:10px;background:var(--surface2);border:1px solid var(--border);display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                      <div style="grid-column:span 2;">
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Promotion Name *</label>
+                        <input type="text" [(ngModel)]="inlinePromotionForm.name" placeholder="e.g. Weekend Flash Sale" class="inp" style="height:30px;font-size:11.5px;" />
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Discount Type</label>
+                        <select [(ngModel)]="inlinePromotionForm.type" class="inp" style="height:30px;font-size:11.5px;">
+                          <option value="Percent">Percent (%)</option>
+                          <option value="Fixed">Fixed (₦)</option>
+                          <option value="Bogo">BOGO</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Value *</label>
+                        <input type="number" [(ngModel)]="inlinePromotionForm.value" placeholder="15" class="inp mono" style="height:30px;font-size:11.5px;" />
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Promo Code</label>
+                        <input type="text" [(ngModel)]="inlinePromotionForm.code" placeholder="SAVE15" class="inp mono" style="height:30px;font-size:11.5px;" />
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Duration (Days)</label>
+                        <input type="number" [(ngModel)]="inlinePromotionForm.durationDays" placeholder="30" class="inp mono" style="height:30px;font-size:11.5px;" />
+                      </div>
+                    </div>
+                  }
+
+                  <!-- SuperAdmin Tenant Creation Wizard & One-Time Owner Password -->
+                  @if (card.cardType === 'TenantCreationWizard' && !card.payload?.wasCreated) {
+                    <div style="padding:10px;border-radius:10px;background:var(--surface2);border:1px solid var(--border);display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Business Name *</label>
+                        <input type="text" [(ngModel)]="inlineTenantForm.businessName" placeholder="e.g. Metro Supermart" class="inp" style="height:30px;font-size:11.5px;" />
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Contact Email *</label>
+                        <input type="email" [(ngModel)]="inlineTenantForm.contactEmail" placeholder="info@metro.com" class="inp" style="height:30px;font-size:11.5px;" />
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Owner First Name *</label>
+                        <input type="text" [(ngModel)]="inlineTenantForm.adminFirstName" placeholder="Chidi" class="inp" style="height:30px;font-size:11.5px;" />
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Owner Last Name *</label>
+                        <input type="text" [(ngModel)]="inlineTenantForm.adminLastName" placeholder="Okeke" class="inp" style="height:30px;font-size:11.5px;" />
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Owner Login Email</label>
+                        <input type="email" [(ngModel)]="inlineTenantForm.adminEmail" placeholder="owner@metro.com" class="inp" style="height:30px;font-size:11.5px;" />
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Plan</label>
+                        <select [(ngModel)]="inlineTenantForm.plan" class="inp" style="height:30px;font-size:11.5px;">
+                          <option value="Starter">Starter</option>
+                          <option value="Pro">Pro</option>
+                          <option value="Enterprise">Enterprise</option>
+                        </select>
+                      </div>
+                    </div>
+                  }
+
+                  @if (card.cardType === 'TenantCredentialsCard' && card.payload?.generatedAdminPassword) {
+                    <div style="padding:10px 12px;border-radius:10px;background:rgba(16,185,129,0.10);border:1.5px dashed rgba(16,185,129,0.5);display:flex;flex-direction:column;gap:5px;">
+                      <div style="font-size:10px;font-weight:800;color:#10b981;text-transform:uppercase;">🔐 One-Time Tenant Admin Password</div>
+                      <div class="mono" style="font-size:12.5px;font-weight:800;color:var(--text);">{{ card.payload.generatedAdminPassword }}</div>
+                      <div style="font-size:10px;color:var(--text2);">Owner Login: <strong class="mono">{{ card.payload.adminEmail }}</strong></div>
+                    </div>
+                  }
+
+                  <!-- Inline CRM Customers Table -->
+                  @if (card.cardType === 'CustomerDirectory' && card.payload?.customers?.length) {
+                    <div style="border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface2);">
+                      <table style="width:100%;border-collapse:collapse;font-size:11px;text-align:left;">
+                        <thead>
+                          <tr style="border-bottom:1px solid var(--border);color:var(--text3);font-size:9.5px;text-transform:uppercase;">
+                            <th style="padding:5px 8px;">Customer</th>
+                            <th style="padding:5px 8px;">Loyalty #</th>
+                            <th style="padding:5px 8px;">Tier</th>
+                            <th style="padding:5px 8px;">Points</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (cu of card.payload.customers.slice(0, 10); track cu.id) {
+                            <tr style="border-bottom:1px solid var(--border);">
+                              <td style="padding:5px 8px;font-weight:700;">{{ cu.fullName }}</td>
+                              <td class="mono" style="padding:5px 8px;color:var(--text2);">{{ cu.loyaltyCardNo || '—' }}</td>
+                              <td style="padding:5px 8px;">{{ cu.tier }}</td>
+                              <td class="mono" style="padding:5px 8px;font-weight:700;color:var(--accent);">{{ cu.pointsBalance }}</td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  }
+
+                  <!-- Inline Staff Roster Table -->
+                  @if (card.cardType === 'StaffDirectory' && card.payload?.staff?.length) {
+                    <div style="border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface2);">
+                      <table style="width:100%;border-collapse:collapse;font-size:11px;text-align:left;">
+                        <thead>
+                          <tr style="border-bottom:1px solid var(--border);color:var(--text3);font-size:9.5px;text-transform:uppercase;">
+                            <th style="padding:5px 8px;">Staff</th>
+                            <th style="padding:5px 8px;">Role</th>
+                            <th style="padding:5px 8px;">Store</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (st of card.payload.staff.slice(0, 10); track st.id) {
+                            <tr style="border-bottom:1px solid var(--border);">
+                              <td style="padding:5px 8px;font-weight:700;">{{ st.fullName }}</td>
+                              <td style="padding:5px 8px;color:var(--accent);font-weight:600;">{{ st.customRoleName || st.systemRole }}</td>
+                              <td style="padding:5px 8px;color:var(--text2);">{{ st.storeName }}</td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  }
+
+                  <!-- Inline Read-Only Transactions Table -->
+                  @if (card.cardType === 'TransactionReadOnlyList' && card.payload?.transactions?.length) {
+                    <div style="border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface2);">
+                      <table style="width:100%;border-collapse:collapse;font-size:11px;text-align:left;">
+                        <thead>
+                          <tr style="border-bottom:1px solid var(--border);color:var(--text3);font-size:9.5px;text-transform:uppercase;">
+                            <th style="padding:5px 8px;">Receipt #</th>
+                            <th style="padding:5px 8px;">Store</th>
+                            <th style="padding:5px 8px;">Total</th>
+                            <th style="padding:5px 8px;">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (tx of card.payload.transactions.slice(0, 10); track tx.id) {
+                            <tr style="border-bottom:1px solid var(--border);">
+                              <td class="mono" style="padding:5px 8px;font-weight:700;">{{ tx.receiptNumber }}</td>
+                              <td style="padding:5px 8px;color:var(--text2);">{{ tx.storeName }}</td>
+                              <td class="mono" style="padding:5px 8px;font-weight:800;color:var(--accent);">₦{{ tx.grandTotal | number:'1.2-2' }}</td>
+                              <td style="padding:5px 8px;">{{ tx.status }}</td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  }
+
+                  <!-- Inline Read-Only Audit Trail Table -->
+                  @if (card.cardType === 'AuditLogReadOnlyList' && card.payload?.entries?.length) {
+                    <div style="border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface2);">
+                      <table style="width:100%;border-collapse:collapse;font-size:10.5px;text-align:left;">
+                        <thead>
+                          <tr style="border-bottom:1px solid var(--border);color:var(--text3);font-size:9.5px;text-transform:uppercase;">
+                            <th style="padding:5px 8px;">Action</th>
+                            <th style="padding:5px 8px;">Entity</th>
+                            <th style="padding:5px 8px;">Actor</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (al of card.payload.entries.slice(0, 10); track al.id) {
+                            <tr style="border-bottom:1px solid var(--border);">
+                              <td style="padding:5px 8px;font-weight:700;color:var(--accent);">{{ al.action }}</td>
+                              <td style="padding:5px 8px;">{{ al.entityType }}</td>
+                              <td style="padding:5px 8px;color:var(--text2);">{{ al.actorName }}</td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  }
+
+                  <!-- Inline Movement / Inventory Order Creation Wizard -->
+                  @if (card.cardType === 'InventoryOrderCreationWizard' && !card.payload?.wasCreated) {
+                    <div style="padding:10px;border-radius:10px;background:var(--surface2);border:1px solid var(--border);display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Transfer Route</label>
+                        <select [(ngModel)]="inlineInventoryOrderForm.transferType" class="inp" style="height:30px;font-size:11.5px;">
+                          <option value="HqToStore">Central HQ → Store</option>
+                          <option value="StoreToStore">Store → Store</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Destination Store *</label>
+                        <select [(ngModel)]="inlineInventoryOrderForm.destinationStoreName" class="inp" style="height:30px;font-size:11.5px;">
+                          <option value="">Select Store...</option>
+                          @for (st of (card.payload?.availableStores || []); track st) {
+                            <option [value]="st">{{ st }}</option>
+                          }
+                        </select>
+                      </div>
+                      @if (inlineInventoryOrderForm.transferType === 'StoreToStore') {
+                        <div style="grid-column:span 2;">
+                          <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Source Store *</label>
+                          <select [(ngModel)]="inlineInventoryOrderForm.sourceStoreName" class="inp" style="height:30px;font-size:11.5px;">
+                            <option value="">Select Origin Store...</option>
+                            @for (st of (card.payload?.availableStores || []); track st) {
+                              <option [value]="st">{{ st }}</option>
+                            }
+                          </select>
+                        </div>
+                      }
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Product / SKU *</label>
+                        @if (card.payload?.availableProducts?.length) {
+                          <select [(ngModel)]="inlineInventoryOrderForm.productNameOrSku" class="inp" style="height:30px;font-size:11.5px;">
+                            <option value="">Select Product...</option>
+                            @for (pr of card.payload.availableProducts; track pr) {
+                              <option [value]="pr">{{ pr }}</option>
+                            }
+                          </select>
+                        } @else {
+                          <input type="text" [(ngModel)]="inlineInventoryOrderForm.productNameOrSku" placeholder="Product name or SKU" class="inp" style="height:30px;font-size:11.5px;" />
+                        }
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--accent);text-transform:uppercase;margin-bottom:3px;">Quantity (Units) *</label>
+                        <input type="number" min="1" [(ngModel)]="inlineInventoryOrderForm.quantity" placeholder="e.g. 50" class="inp mono" style="height:30px;font-size:11.5px;border-color:var(--accent);" />
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Driver Name (Optional)</label>
+                        <input type="text" [(ngModel)]="inlineInventoryOrderForm.driverName" placeholder="e.g. Samuel Adebayo" class="inp" style="height:30px;font-size:11.5px;" />
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Driver Phone / Plate</label>
+                        <input type="text" [(ngModel)]="inlineInventoryOrderForm.driverPhone" placeholder="+234 800..." class="inp mono" style="height:30px;font-size:11.5px;" />
+                      </div>
+                      <div style="grid-column:span 2;">
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Dispatch Notes (Optional)</label>
+                        <input type="text" [(ngModel)]="inlineInventoryOrderForm.notes" placeholder="e.g. Handle with care, fragile cartons" class="inp" style="height:30px;font-size:11.5px;" />
+                      </div>
+                    </div>
+                  }
+
+                  <!-- Inline Stock Requisition Creation Wizard -->
+                  @if (card.cardType === 'StockRequisitionCreationWizard' && !card.payload?.wasCreated) {
+                    <div style="padding:10px;border-radius:10px;background:var(--surface2);border:1px solid var(--border);display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Requesting Store *</label>
+                        <select [(ngModel)]="inlineRequisitionForm.requestingStoreName" class="inp" style="height:30px;font-size:11.5px;">
+                          <option value="">Auto / Select Store</option>
+                          @for (st of (card.payload?.availableStores || []); track st) {
+                            <option [value]="st">{{ st }}</option>
+                          }
+                        </select>
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--accent);text-transform:uppercase;margin-bottom:3px;">Quantity Requested *</label>
+                        <input type="number" min="1" [(ngModel)]="inlineRequisitionForm.quantity" placeholder="e.g. 100" class="inp mono" style="height:30px;font-size:11.5px;border-color:var(--accent);" />
+                      </div>
+                      <div style="grid-column:span 2;">
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Product / SKU *</label>
+                        @if (card.payload?.availableProducts?.length) {
+                          <select [(ngModel)]="inlineRequisitionForm.productNameOrSku" class="inp" style="height:30px;font-size:11.5px;">
+                            <option value="">Select Product...</option>
+                            @for (pr of card.payload.availableProducts; track pr) {
+                              <option [value]="pr">{{ pr }}</option>
+                            }
+                          </select>
+                        } @else {
+                          <input type="text" [(ngModel)]="inlineRequisitionForm.productNameOrSku" placeholder="Product name or SKU" class="inp" style="height:30px;font-size:11.5px;" />
+                        }
+                      </div>
+                      <div style="grid-column:span 2;">
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Notes (Optional)</label>
+                        <input type="text" [(ngModel)]="inlineRequisitionForm.notes" placeholder="Urgent weekend restock" class="inp" style="height:30px;font-size:11.5px;" />
+                      </div>
+                    </div>
+                  }
+
+                  <!-- Inline Category Creation Wizard -->
+                  @if (card.cardType === 'CategoryCreationWizard' && !card.payload?.wasCreated) {
+                    <div style="padding:10px;border-radius:10px;background:var(--surface2);border:1px solid var(--border);">
+                      <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Category Name *</label>
+                      <input type="text" [(ngModel)]="inlineCategoryForm.name" placeholder="e.g. Soft Drinks & Beverages" class="inp" style="height:30px;font-size:11.5px;" />
+                    </div>
+                  }
+
+                  <!-- Inline Custom Role Creation Wizard -->
+                  @if (card.cardType === 'RoleCreateConfirm' && !card.payload?.wasCreated) {
+                    <div style="padding:10px;border-radius:10px;background:var(--surface2);border:1px solid var(--border);display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Role Name *</label>
+                        <input type="text" [(ngModel)]="inlineRoleForm.name" placeholder="e.g. Shift Lead" class="inp" style="height:30px;font-size:11.5px;" />
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">System Tier</label>
+                        <select [(ngModel)]="inlineRoleForm.systemRole" class="inp" style="height:30px;font-size:11.5px;">
+                          <option value="Cashier">Cashier</option>
+                          <option value="Supervisor">Supervisor</option>
+                          <option value="StoreManager">StoreManager</option>
+                          <option value="Manager">Manager</option>
+                        </select>
+                      </div>
+                      <div style="grid-column:span 2;">
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Description</label>
+                        <input type="text" [(ngModel)]="inlineRoleForm.description" placeholder="Optional role description" class="inp" style="height:30px;font-size:11.5px;" />
+                      </div>
+                    </div>
+                  }
+
+                  <!-- Inline Coupon Creation Wizard -->
+                  @if (card.cardType === 'CouponCreateConfirm') {
+                    <div style="padding:10px;border-radius:10px;background:var(--surface2);border:1px solid var(--border);display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                      <div style="grid-column:span 2;">
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Promotion *</label>
+                        @if (card.payload?.result?.availablePromotions?.length) {
+                          <select [(ngModel)]="inlineCouponForm.promotionNameOrCode" class="inp" style="height:30px;font-size:11.5px;">
+                            @for (pm of card.payload.result.availablePromotions; track pm) {
+                              <option [value]="pm">{{ pm }}</option>
+                            }
+                          </select>
+                        } @else {
+                          <input type="text" [(ngModel)]="inlineCouponForm.promotionNameOrCode" placeholder="Promotion name" class="inp" style="height:30px;font-size:11.5px;" />
+                        }
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Coupon Code *</label>
+                        <input type="text" [(ngModel)]="inlineCouponForm.couponCode" placeholder="e.g. VIP2026" class="inp mono" style="height:30px;font-size:11.5px;" />
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Max Uses</label>
+                        <input type="number" min="1" [(ngModel)]="inlineCouponForm.maxUses" class="inp mono" style="height:30px;font-size:11.5px;" />
+                      </div>
+                    </div>
+                  }
+
+                  <!-- Inline POS Terminal Creation Wizard & 6-Digit Pairing Code Callout -->
+                  @if (card.cardType === 'TerminalCreationWizard' && !card.payload?.wasCreated) {
+                    <div style="padding:10px;border-radius:10px;background:var(--surface2);border:1px solid var(--border);display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Terminal Label *</label>
+                        <input type="text" [(ngModel)]="inlineTerminalForm.label" placeholder="e.g. Front Counter Lane 1" class="inp" style="height:30px;font-size:11.5px;" />
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Store Branch</label>
+                        <select [(ngModel)]="inlineTerminalForm.storeName" class="inp" style="height:30px;font-size:11.5px;">
+                          @for (st of (card.payload?.availableStores || []); track st) {
+                            <option [value]="st">{{ st }}</option>
+                          }
+                        </select>
+                      </div>
+                      <div style="grid-column:span 2;">
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">IP Address (Optional)</label>
+                        <input type="text" [(ngModel)]="inlineTerminalForm.ipAddress" placeholder="192.168.1.50" class="inp mono" style="height:30px;font-size:11.5px;" />
+                      </div>
+                    </div>
+                  }
+
+                  @if (card.cardType === 'TerminalPairingCard' && card.payload?.pairingCode) {
+                    <div style="padding:10px 12px;border-radius:10px;background:rgba(16,185,129,0.10);border:1.5px dashed rgba(16,185,129,0.5);display:flex;flex-direction:column;gap:4px;">
+                      <div style="font-size:10px;font-weight:800;color:#10b981;text-transform:uppercase;">🔐 Terminal 6-Digit Pairing Code</div>
+                      <div class="mono" style="font-size:18px;font-weight:900;letter-spacing:3px;color:var(--accent);">{{ card.payload.pairingCode }}</div>
+                      <div style="font-size:10px;color:var(--text2);">Enter this code on the POS terminal device to pair with <strong>{{ card.payload.storeName }}</strong>.</div>
+                    </div>
+                  }
+
+                  <!-- Inline Editable Gift Card Recharge / Transfer / Link & Loyalty Inputs -->
+                  @if (card.cardType === 'GiftCardRechargeDraft') {
+                    <div style="padding:10px;border-radius:10px;background:var(--surface2);border:1px solid var(--border);display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:8px;">
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Card Number *</label>
+                        <input type="text" [(ngModel)]="inlineRechargeForm.cardNumberOrQuery" placeholder="GC-..." class="inp mono" style="height:30px;font-size:11px;" />
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Amount (₦) *</label>
+                        <input type="number" min="1" [(ngModel)]="inlineRechargeForm.amount" placeholder="10000" class="inp mono" style="height:30px;font-size:11px;" />
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Method</label>
+                        <select [(ngModel)]="inlineRechargeForm.paymentMethod" class="inp" style="height:30px;font-size:11px;">
+                          <option value="Cash">Cash</option>
+                          <option value="BankTransfer">Bank</option>
+                          <option value="Card">Card</option>
+                        </select>
+                      </div>
+                    </div>
+                  }
+
+                  @if (card.cardType === 'GiftCardTransferConfirm') {
+                    <div style="padding:10px;border-radius:10px;background:var(--surface2);border:1px solid var(--border);display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">From Card *</label>
+                        <input type="text" [(ngModel)]="inlineTransferForm.sourceCardNumber" class="inp mono" style="height:30px;font-size:11px;" />
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">To Card *</label>
+                        <input type="text" [(ngModel)]="inlineTransferForm.destinationCardNumber" class="inp mono" style="height:30px;font-size:11px;" />
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Amount (₦) *</label>
+                        <input type="number" min="1" [(ngModel)]="inlineTransferForm.amount" class="inp mono" style="height:30px;font-size:11px;" />
+                      </div>
+                    </div>
+                  }
+
+                  @if (card.cardType === 'GiftCardLinkConfirm') {
+                    <div style="padding:10px;border-radius:10px;background:var(--surface2);border:1px solid var(--border);display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Card Number *</label>
+                        <input type="text" [(ngModel)]="inlineGiftCardLinkForm.cardNumber" class="inp mono" style="height:30px;font-size:11px;" />
+                      </div>
+                      @if (!inlineGiftCardLinkForm.unlink) {
+                        <div>
+                          <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Customer Name / Phone *</label>
+                          <input type="text" [(ngModel)]="inlineGiftCardLinkForm.customerQuery" class="inp" style="height:30px;font-size:11px;" />
+                        </div>
+                      }
+                    </div>
+                  }
+
+                  @if (card.cardType === 'LoyaltySettingsConfirm') {
+                    <div style="padding:10px;border-radius:10px;background:var(--surface2);border:1px solid var(--border);display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Earn (₦ / 1 pt)</label>
+                        <input type="number" [(ngModel)]="inlineLoyaltyForm.earnRate" class="inp mono" style="height:30px;font-size:11px;" />
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Redeem (₦ / pt)</label>
+                        <input type="number" [(ngModel)]="inlineLoyaltyForm.redeemRate" class="inp mono" style="height:30px;font-size:11px;" />
+                      </div>
+                      <div>
+                        <label style="display:block;font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:3px;">Min Pts</label>
+                        <input type="number" [(ngModel)]="inlineLoyaltyForm.minRedemptionPoints" class="inp mono" style="height:30px;font-size:11px;" />
+                      </div>
+                    </div>
+                  }
+
+                  <!-- Inline Tables for Products, Categories, Promotions, Roles, Terminals, Requisitions, Orders & Till Sessions -->
+                  @if (card.cardType === 'ProductDirectory' && card.payload?.products?.length) {
+                    <div style="border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface2);">
+                      <table style="width:100%;border-collapse:collapse;font-size:11px;text-align:left;">
+                        <thead>
+                          <tr style="border-bottom:1px solid var(--border);color:var(--text3);font-size:9.5px;text-transform:uppercase;">
+                            <th style="padding:5px 8px;">Product</th>
+                            <th style="padding:5px 8px;">SKU</th>
+                            <th style="padding:5px 8px;">Price</th>
+                            <th style="padding:5px 8px;">Category</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (pr of card.payload.products.slice(0, 10); track pr.id) {
+                            <tr style="border-bottom:1px solid var(--border);">
+                              <td style="padding:5px 8px;font-weight:700;">{{ pr.name }}</td>
+                              <td class="mono" style="padding:5px 8px;color:var(--text2);">{{ pr.masterSku }}</td>
+                              <td class="mono" style="padding:5px 8px;font-weight:800;color:var(--accent);">₦{{ pr.basePrice | number:'1.2-2' }}</td>
+                              <td style="padding:5px 8px;color:var(--text2);">{{ pr.categoryName }}</td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  }
+
+                  @if (card.cardType === 'CategoryDirectory' && card.payload?.categories?.length) {
+                    <div style="display:flex;flex-wrap:wrap;gap:5px;">
+                      @for (cat of card.payload.categories.slice(0, 15); track cat.id) {
+                        <span style="padding:3px 8px;border-radius:6px;background:var(--surface2);border:1px solid var(--border);font-size:11px;font-weight:600;">{{ cat.name }}</span>
+                      }
+                    </div>
+                  }
+
+                  @if (card.cardType === 'PromotionDirectory' && card.payload?.promotions?.length) {
+                    <div style="border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface2);">
+                      <table style="width:100%;border-collapse:collapse;font-size:11px;text-align:left;">
+                        <thead>
+                          <tr style="border-bottom:1px solid var(--border);color:var(--text3);font-size:9.5px;text-transform:uppercase;">
+                            <th style="padding:5px 8px;">Promotion</th>
+                            <th style="padding:5px 8px;">Value</th>
+                            <th style="padding:5px 8px;">Code</th>
+                            <th style="padding:5px 8px;">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (pm of card.payload.promotions.slice(0, 10); track pm.id) {
+                            <tr style="border-bottom:1px solid var(--border);">
+                              <td style="padding:5px 8px;font-weight:700;">{{ pm.name }}</td>
+                              <td class="mono" style="padding:5px 8px;color:var(--accent);font-weight:700;">{{ pm.type === 'Percent' ? pm.value + '%' : '₦' + pm.value }}</td>
+                              <td class="mono" style="padding:5px 8px;">{{ pm.code || 'AUTO' }}</td>
+                              <td style="padding:5px 8px;">{{ pm.isActive ? 'ACTIVE' : 'OFF' }}</td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  }
+
+                  @if (card.cardType === 'RoleDirectory' && card.payload?.roles?.length) {
+                    <div style="display:flex;flex-wrap:wrap;gap:5px;">
+                      @for (rl of card.payload.roles; track rl.id) {
+                        <span style="padding:3px 8px;border-radius:6px;background:var(--surface2);border:1px solid var(--border);font-size:11px;font-weight:600;">{{ rl.name }} <span style="opacity:0.65;">({{ rl.systemRole }})</span></span>
+                      }
+                    </div>
+                  }
+
+                  @if (card.cardType === 'TerminalDirectory' && card.payload?.terminals?.length) {
+                    <div style="border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface2);">
+                      <table style="width:100%;border-collapse:collapse;font-size:11px;text-align:left;">
+                        <thead>
+                          <tr style="border-bottom:1px solid var(--border);color:var(--text3);font-size:9.5px;text-transform:uppercase;">
+                            <th style="padding:5px 8px;">Terminal</th>
+                            <th style="padding:5px 8px;">Code</th>
+                            <th style="padding:5px 8px;">Store</th>
+                            <th style="padding:5px 8px;">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (tm of card.payload.terminals.slice(0, 10); track tm.id) {
+                            <tr style="border-bottom:1px solid var(--border);">
+                              <td style="padding:5px 8px;font-weight:700;">{{ tm.label }}</td>
+                              <td class="mono" style="padding:5px 8px;">{{ tm.terminalCode }}</td>
+                              <td style="padding:5px 8px;color:var(--text2);">{{ tm.storeName }}</td>
+                              <td style="padding:5px 8px;font-weight:700;">{{ tm.status }}</td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  }
+
+                  @if (card.cardType === 'StockRequisitionList' && card.payload?.requisitions?.length) {
+                    <div style="border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface2);">
+                      <table style="width:100%;border-collapse:collapse;font-size:11px;text-align:left;">
+                        <thead>
+                          <tr style="border-bottom:1px solid var(--border);color:var(--text3);font-size:9.5px;text-transform:uppercase;">
+                            <th style="padding:5px 8px;">Req #</th>
+                            <th style="padding:5px 8px;">Store</th>
+                            <th style="padding:5px 8px;">Items</th>
+                            <th style="padding:5px 8px;">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (rq of card.payload.requisitions.slice(0, 10); track rq.id) {
+                            <tr style="border-bottom:1px solid var(--border);">
+                              <td class="mono" style="padding:5px 8px;font-weight:700;">{{ rq.requisitionNumber }}</td>
+                              <td style="padding:5px 8px;">{{ rq.storeName }}</td>
+                              <td class="mono" style="padding:5px 8px;">{{ rq.itemCount }}</td>
+                              <td style="padding:5px 8px;font-weight:700;color:var(--accent);">{{ rq.status }}</td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  }
+
+                  @if (card.cardType === 'InventoryOrderList' && card.payload?.orders?.length) {
+                    <div style="border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface2);">
+                      <table style="width:100%;border-collapse:collapse;font-size:11px;text-align:left;">
+                        <thead>
+                          <tr style="border-bottom:1px solid var(--border);color:var(--text3);font-size:9.5px;text-transform:uppercase;">
+                            <th style="padding:5px 8px;">Order #</th>
+                            <th style="padding:5px 8px;">Destination</th>
+                            <th style="padding:5px 8px;">Route</th>
+                            <th style="padding:5px 8px;">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (ord of card.payload.orders.slice(0, 10); track ord.id) {
+                            <tr style="border-bottom:1px solid var(--border);">
+                              <td class="mono" style="padding:5px 8px;font-weight:700;">{{ ord.orderNumber }}</td>
+                              <td style="padding:5px 8px;">{{ ord.destinationStore }}</td>
+                              <td style="padding:5px 8px;color:var(--text2);">{{ ord.type }}</td>
+                              <td style="padding:5px 8px;font-weight:700;color:var(--accent);">{{ ord.status }}</td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  }
+
+                  @if (card.cardType === 'TillSessionReadOnlyList' && card.payload?.sessions?.length) {
+                    <div style="border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface2);">
+                      <table style="width:100%;border-collapse:collapse;font-size:11px;text-align:left;">
+                        <thead>
+                          <tr style="border-bottom:1px solid var(--border);color:var(--text3);font-size:9.5px;text-transform:uppercase;">
+                            <th style="padding:5px 8px;">Terminal</th>
+                            <th style="padding:5px 8px;">Cashier</th>
+                            <th style="padding:5px 8px;">Float</th>
+                            <th style="padding:5px 8px;">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (ts of card.payload.sessions.slice(0, 10); track ts.id) {
+                            <tr style="border-bottom:1px solid var(--border);">
+                              <td style="padding:5px 8px;font-weight:700;">{{ ts.terminalLabel }}</td>
+                              <td style="padding:5px 8px;">{{ ts.staffName }}</td>
+                              <td class="mono" style="padding:5px 8px;">₦{{ ts.openingFloat | number:'1.2-2' }}</td>
+                              <td style="padding:5px 8px;font-weight:700;">{{ ts.status }}</td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  }
+
+                  <div style="display:flex;flex-wrap:wrap;gap:6px;padding-top:4px;">
+                    @if (card.cardType === 'GiftCardBatchPrint') {
+                      <button type="button"
+                              (click)="executeActionCard(card, 'A4Grid')"
+                              [disabled]="isProcessing()"
+                              class="btn btn-primary"
+                              style="font-size:11px;padding:6px 12px;border-radius:8px;font-weight:700;">
+                        🖨️ Confirm &amp; Print A4 Sheet
+                      </button>
+                      <button type="button"
+                              (click)="executeActionCard(card, 'ThermalLabel')"
+                              [disabled]="isProcessing()"
+                              class="btn btn-secondary"
+                              style="font-size:11px;padding:6px 12px;border-radius:8px;font-weight:700;">
+                        🧾 Print Thermal Roll
+                      </button>
+                    } @else if (card.cardType === 'GiftCardDeleteDraft' && card.payload?.matchedCount > 0) {
+                      <button type="button"
+                              (click)="executeActionCard(card)"
+                              [disabled]="isProcessing()"
+                              class="btn btn-secondary"
+                              style="font-size:11px;padding:6px 12px;border-radius:8px;font-weight:700;background:rgba(239,68,68,0.14);border-color:rgba(239,68,68,0.45);color:var(--red);">
+                        🗑️ {{ card.primaryActionLabel }}
+                      </button>
+                    } @else {
+                      <button type="button"
+                              (click)="executeActionCard(card)"
+                              [disabled]="isProcessing()"
+                              class="btn btn-primary"
+                              style="font-size:11px;padding:6px 12px;border-radius:8px;font-weight:700;">
+                        ✓ {{ card.primaryActionLabel }}
+                      </button>
+                    }
+                  </div>
+                </div>
+              }
+            </div>
+          }
+
+          <div style="display:flex;align-items:center;gap:8px;padding:0 4px;">
+            <span style="font-size:9.5px;color:var(--text3);">
+              {{ msg.timestamp }} {{ msg.provider ? '• ' + msg.provider : '' }}
+            </span>
+            @if (msg.role === 'assistant' && isTtsSupported) {
+              <button type="button"
+                      (click)="speakMessage(msg.text, $index)"
+                      style="background:none;border:1px solid var(--border);border-radius:6px;padding:1px 6px;font-size:10px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:3px;"
+                      [style.color]="speakingMessageIndex() === $index ? '#ef4444' : 'var(--text2)'"
+                      [style.borderColor]="speakingMessageIndex() === $index ? '#ef4444' : 'var(--border)'"
+                      [title]="speakingMessageIndex() === $index ? 'Stop reading aloud' : 'Read this reply aloud'">
+                {{ speakingMessageIndex() === $index ? '⏹ Stop' : '🔊 Listen' }}
+              </button>
+            }
+          </div>
+        </div>
+      }
+
+      @if (isProcessing()) {
+        <div style="padding:12px;border-radius:12px;background:var(--surface2);border:1px solid var(--border);font-size:12px;color:var(--text3);display:flex;align-items:center;gap:8px;">
+          <span class="animate-spin" style="display:inline-block;width:14px;height:14px;border:2px solid var(--border);border-top-color:var(--accent);border-radius:50%;"></span>
+          <span>RetailOS AI Agent is querying live data &amp; ML.NET models...</span>
+        </div>
+      }
+    </div>
+
+    <!-- Bottom Voice + Prompt Input Bar -->
+    <form (ngSubmit)="sendPrompt()"
+          style="padding:10px 14px;border-top:1px solid var(--border);background:var(--surface2);display:flex;align-items:center;gap:7px;">
+      @if (isVoiceSupported) {
+        <button type="button"
+                (click)="toggleVoiceInput()"
+                class="btn btn-secondary"
+                [style.background]="isListening() ? 'rgba(239,68,68,0.18)' : 'var(--surface)'"
+                [style.borderColor]="isListening() ? '#ef4444' : 'var(--border)'"
+                [style.color]="isListening() ? '#ef4444' : 'var(--text)'"
+                style="height:36px;min-width:36px;padding:0 10px;border-radius:10px;font-size:13px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:4px;"
+                [title]="isListening() ? 'Stop voice capture' : 'Speak your command (Voice-to-Text)'">
+          <span>{{ isListening() ? '🔴' : '🎤' }}</span>
+          @if (isListening()) {
+            <span style="font-size:10.5px;">Listening...</span>
+          }
+        </button>
+      }
+      <input type="text"
+             [ngModel]="promptInput()"
+             (ngModelChange)="promptInput.set($event)"
+             name="agentPrompt"
+             class="inp"
+             [placeholder]="isListening() ? 'Speak now — your words will appear here...' : 'Ask Retail Agent or tap 🎤 to speak...'"
+             style="flex:1;height:36px;font-size:12px;border-radius:10px;background:var(--surface);" />
+      <button type="submit"
+              [disabled]="isProcessing() || !promptInput().trim()"
+              class="btn btn-primary"
+              style="height:36px;padding:0 15px;border-radius:10px;font-size:12px;font-weight:700;">
+        Send
+      </button>
+    </form>
+
+        </div> <!-- /Main Chat Column -->
+      </div> <!-- /Two-Column Workspace -->
+
+      <!-- Smooth Multi-Edge Resize Handles (Left, Right, Bottom & Corners) -->
+      <div (mousedown)="startResize($event, 'left')"
+           style="position:absolute;top:0;left:0;bottom:14px;width:6px;cursor:ew-resize;z-index:10;"
+           title="Drag to resize width"></div>
+      <div (mousedown)="startResize($event, 'right')"
+           style="position:absolute;top:0;right:0;bottom:14px;width:6px;cursor:ew-resize;z-index:10;"
+           title="Drag to resize width"></div>
+      <div (mousedown)="startResize($event, 'bottom')"
+           style="position:absolute;left:14px;right:14px;bottom:0;height:6px;cursor:ns-resize;z-index:10;"
+           title="Drag to resize height"></div>
+      <div (mousedown)="startResize($event, 'bottom-left')"
+           style="position:absolute;left:0;bottom:0;width:14px;height:14px;cursor:nesw-resize;z-index:11;"
+           title="Drag corner to resize"></div>
+      <div (mousedown)="startResize($event, 'bottom-right')"
+           style="position:absolute;right:0;bottom:0;width:16px;height:16px;cursor:nwse-resize;z-index:11;display:flex;align-items:flex-end;justify-content:flex-end;padding:2px;color:var(--text3);font-size:10px;user-select:none;"
+           title="Drag corner to resize">◢</div>
+    </aside>
+  }
+}

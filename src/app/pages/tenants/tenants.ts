@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { TenantService } from '../../services/tenant.service';
 import { ContextService } from '../../services/context.service';
+import { AiService } from '../../services/ai.service';
 import { Router, RouterModule } from '@angular/router';
 
 @Component({
@@ -17,6 +18,12 @@ export class TenantsComponent implements OnInit {
   public isLoading = signal<boolean>(false);
   public isCreating = signal<boolean>(false);
   public showCreateModal = signal<boolean>(false);
+
+  // POS.AI Smart Onboarding Pre-Fill State
+  public aiOnboardingPrompt = signal<string>('We are opening a 2-branch store called FreshMart Retail in Abuja (Wuse and Garki) with 6 cashiers.');
+  public aiOnboardingRawProducts = signal<string>('Peak Full Cream Milk 400g, 3800, 80\nPanadol Extra Paracetamol 500mg, 1200, 150');
+  public aiOnboardingDraft = signal<any>(null);
+  public isAiExtracting = signal<boolean>(false);
 
   // Auto-generated credentials modal
   public generatedCredentials = signal<{
@@ -101,6 +108,7 @@ export class TenantsComponent implements OnInit {
   constructor(
     private tenantService: TenantService,
     public contextService: ContextService,
+    public aiService: AiService,
     private router: Router
   ) {}
 
@@ -373,5 +381,31 @@ export class TenantsComponent implements OnInit {
   async viewStores(tenant: any) {
     await this.contextService.switchTenant(tenant.id);
     this.router.navigate(['/app/stores'], { queryParams: { tenantId: tenant.id } });
+  }
+
+  async runAiOnboardingPreFill() {
+    const desc = this.aiOnboardingPrompt().trim();
+    if (!desc) return;
+    this.isAiExtracting.set(true);
+    try {
+      const draft = await this.aiService.extractOnboardingDraft(desc, this.aiOnboardingRawProducts());
+      this.aiOnboardingDraft.set(draft);
+
+      this.newTenant.businessName = draft.businessName || this.newTenant.businessName;
+      this.newTenant.slug = draft.suggestedSlug || this.newTenant.slug;
+      this.newTenant.contactEmail = draft.contactEmail || this.newTenant.contactEmail;
+      this.newTenant.adminEmail = draft.contactEmail || this.newTenant.adminEmail;
+      if (!this.newTenant.adminFirstName) {
+        this.newTenant.adminFirstName = 'Store';
+        this.newTenant.adminLastName = 'Admin';
+      }
+      this.newTenant.maxStores = Math.max(1, draft.stores?.length || 1);
+      this.newTenant.maxStaff = Math.max(5, draft.suggestedStaffCount || 5);
+      this.newTenant.maxTerminals = Math.max(2, (draft.stores?.length || 1) * 2);
+    } catch (e) {
+      console.error('AI onboarding extract error', e);
+    } finally {
+      this.isAiExtracting.set(false);
+    }
   }
 }
