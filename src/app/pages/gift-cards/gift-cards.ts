@@ -6,6 +6,7 @@ import { GiftCardService } from '../../services/gift-card.service';
 import { AuthService } from '../../services/auth.service';
 import { StoreService } from '../../services/store.service';
 import { ContextService } from '../../services/context.service';
+import { AiService } from '../../services/ai.service';
 import { GiftCard, GiftCardTransaction, Store } from '../../models/pos.models';
 
 @Component({
@@ -19,6 +20,12 @@ export class GiftCardsComponent implements OnInit {
   public stores = signal<Store[]>([]);
   public isLoading = signal<boolean>(false);
   public isAdmin = signal<boolean>(false);
+
+  // Pagination (so cards beyond page 1 are always browsable)
+  public currentPage = signal<number>(1);
+  public pageSize = 50;
+  public totalCardsCount = signal<number>(0);
+  public totalPages = computed(() => Math.max(1, Math.ceil(this.totalCardsCount() / this.pageSize)));
 
   // Search & NFC Reader Emulation
   public searchQuery = signal<string>('');
@@ -39,6 +46,15 @@ export class GiftCardsComponent implements OnInit {
   // Toast / Feedback
   public toastMessage = signal<string | null>(null);
   public toastType = signal<'success' | 'error'>('success');
+
+  // POS.AI Bulk Issue, Print Studio, Empty Audit & Security Block State
+  public showAiBatchStudio = signal<boolean>(false);
+  public aiBatchQuantity = signal<number>(1000);
+  public aiBatchValue = signal<number>(5000);
+  public aiBatchPrefix = signal<string>('GC-POS');
+  public aiBlockCardQuery = signal<string>('');
+  public aiEmptyScanResult = signal<any>(null);
+  public isAiProcessing = signal<boolean>(false);
 
   // Computed Portfolio KPIs
   public totalActiveCards = computed(() => {
@@ -70,7 +86,8 @@ export class GiftCardsComponent implements OnInit {
     private giftCardService: GiftCardService,
     public authService: AuthService,
     private storeService: StoreService,
-    public contextService: ContextService
+    public contextService: ContextService,
+    public aiService: AiService
   ) {
     const user = this.authService.currentUser();
     this.isAdmin.set(
@@ -114,8 +131,9 @@ export class GiftCardsComponent implements OnInit {
 
   async loadGiftCards() {
     try {
-      const data = await this.giftCardService.getGiftCards(1, 100);
+      const data = await this.giftCardService.getGiftCards(this.currentPage(), this.pageSize);
       const items: GiftCard[] = data.items || data || [];
+      this.totalCardsCount.set(data.totalCount ?? items.length);
       this.giftCards.set(items);
 
       // Select first card or maintain current selection
@@ -130,6 +148,17 @@ export class GiftCardsComponent implements OnInit {
     } catch (error) {
       console.error('Failed to load gift cards', error);
       this.giftCards.set([]);
+    }
+  }
+
+  async goToPage(page: number) {
+    if (page < 1 || page > this.totalPages() || page === this.currentPage()) return;
+    this.currentPage.set(page);
+    this.isLoading.set(true);
+    try {
+      await this.loadGiftCards();
+    } finally {
+      this.isLoading.set(false);
     }
   }
 
@@ -227,5 +256,72 @@ export class GiftCardsComponent implements OnInit {
     this.toastMessage.set(msg);
     this.toastType.set(type);
     setTimeout(() => this.toastMessage.set(null), 4000);
+  }
+
+  async runAiBatchIssueAndPrint(printFormat: 'A4Grid' | 'ThermalLabel' = 'A4Grid') {
+    this.isAiProcessing.set(true);
+    try {
+      const res = await this.aiService.executeBatchIssueGiftCards({
+        quantity: this.aiBatchQuantity(),
+        initialValue: this.aiBatchValue(),
+        issuingStoreId: this.contextService.selectedStoreId() || null,
+        prefix: this.aiBatchPrefix(),
+        activateNow: true,
+        printFormat
+      });
+      this.showToast(`Issued ${res.quantityCreated} cards (${res.batchReference}) & opened Print Studio!`, 'success');
+      this.aiService.openGiftCardPrintStudio(res, printFormat);
+      await this.loadGiftCards();
+    } catch (e: any) {
+      this.showToast(e?.error?.message || 'Batch issuance failed.', 'error');
+    } finally {
+      this.isAiProcessing.set(false);
+    }
+  }
+
+  async runAiEmptyCardScan() {
+    this.isAiProcessing.set(true);
+    try {
+      const res = await this.aiService.scanEmptyGiftCards();
+      this.aiEmptyScanResult.set(res);
+      this.showToast(`Found ${res.totalEmptyCardsCount} card(s) with ₦0.00 balance.`, 'success');
+    } catch (e: any) {
+      this.showToast('Failed to scan empty gift cards.', 'error');
+    } finally {
+      this.isAiProcessing.set(false);
+    }
+  }
+
+  async runAiDeactivateEmptyCards() {
+    this.isAiProcessing.set(true);
+    try {
+      const res = await this.aiService.deactivateEmptyGiftCards();
+      this.showToast(res.message || 'Deactivated empty-balance gift cards.', 'success');
+      this.aiEmptyScanResult.set(null);
+      await this.loadGiftCards();
+    } catch (e: any) {
+      this.showToast('Failed to deactivate empty cards.', 'error');
+    } finally {
+      this.isAiProcessing.set(false);
+    }
+  }
+
+  async runAiQuickSecurityAction(actionType: 'Block' | 'ReplaceLost' = 'Block') {
+    const q = this.aiBlockCardQuery().trim();
+    if (!q) {
+      this.showToast('Enter a card number or holder name to block/replace.', 'error');
+      return;
+    }
+    this.isAiProcessing.set(true);
+    try {
+      const res = await this.aiService.executeGiftCardSecurityAction(q, actionType, 'Executed via AI Card Security Studio', true);
+      this.showToast(res.summary, 'success');
+      this.aiBlockCardQuery.set('');
+      await this.loadGiftCards();
+    } catch (e: any) {
+      this.showToast(e?.error?.message || 'Security action failed.', 'error');
+    } finally {
+      this.isAiProcessing.set(false);
+    }
   }
 }

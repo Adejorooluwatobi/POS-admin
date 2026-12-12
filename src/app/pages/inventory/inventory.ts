@@ -8,6 +8,7 @@ import { ProductService } from '../../services/product.service';
 import { StoreService } from '../../services/store.service';
 import { AuthService } from '../../services/auth.service';
 import { ContextService } from '../../services/context.service';
+import { AiService } from '../../services/ai.service';
 import { InventoryItem, Product, Store } from '../../models/pos.models';
 
 @Component({
@@ -53,6 +54,11 @@ export class InventoryComponent implements OnInit {
   // Cross-Store Inspection Modal
   public isCrossStoreModalOpen = signal<boolean>(false);
   public crossStoreStock = signal<any[]>([]);
+
+  // ML.NET Stockout Forecast & Smart Requisition Panel State
+  public showMlForecastPanel = signal<boolean>(false);
+  public mlForecastReport = signal<any>(null);
+  public isForecastLoading = signal<boolean>(false);
 
   // Computed Portfolio KPIs
   public totalStockOnHand = computed(() => {
@@ -111,7 +117,8 @@ export class InventoryComponent implements OnInit {
     private productService: ProductService,
     private storeService: StoreService,
     public authService: AuthService,
-    public contextService: ContextService
+    public contextService: ContextService,
+    public aiService: AiService
   ) {
     effect(() => {
       this.contextService.selectedTenantId();
@@ -299,5 +306,19 @@ export class InventoryComponent implements OnInit {
     if (singles > 0 || (packs === 0 && rolls === 0)) parts.push(`${singles} Sgl`);
 
     return parts.join(', ');
+  }
+
+  async runMlNetStockoutForecast() {
+    this.showMlForecastPanel.set(true);
+    this.isForecastLoading.set(true);
+    try {
+      const storeId = this.selectedStoreFilter() !== 'ALL' ? this.selectedStoreFilter() : undefined;
+      const report = await this.aiService.forecastStockouts(storeId);
+      this.mlForecastReport.set(report);
+    } catch (e) {
+      console.error('ML.NET stockout forecast error', e);
+    } finally {
+      this.isForecastLoading.set(false);
+    }
   }
 }

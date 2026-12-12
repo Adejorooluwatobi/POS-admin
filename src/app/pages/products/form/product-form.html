@@ -65,10 +65,26 @@
 
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px;">
           <div style="grid-column: span 2;">
-            <label style="display: block; font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--text3); margin-bottom: 6px;">
-              Product Title / Name <span style="color: var(--red);">*</span>
-            </label>
-            <input type="text" [(ngModel)]="product().name" placeholder="e.g. Signature Oat Cold Brew 500ml" class="inp" />
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;gap:8px;flex-wrap:wrap;">
+              <label style="display: block; font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--text3); margin: 0;">
+                Product Title / Name <span style="color: var(--red);">*</span>
+              </label>
+              <div style="display:flex;align-items:center;gap:8px;">
+                @if (mlCategoryPrediction()) {
+                  <span style="font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:8px;background:rgba(16,185,129,0.14);color:#10b981;">
+                    🧠 ML.NET Predicted: {{ mlCategoryPrediction().predictedCategory }} ({{ (mlCategoryPrediction().confidence * 100) | number:'1.0-1' }}%)
+                  </span>
+                }
+                <button type="button"
+                        (click)="runMlNetAutoCategorize()"
+                        [disabled]="isPredictingCategory() || !product().name"
+                        class="btn btn-secondary"
+                        style="height:24px;padding:0 9px;font-size:10.5px;border-radius:6px;border-color:rgba(79,70,229,0.35);color:var(--accent);font-weight:700;">
+                  {{ isPredictingCategory() ? 'Predicting...' : '✨ ML.NET Auto-Classify & SKU' }}
+                </button>
+              </div>
+            </div>
+            <input type="text" [(ngModel)]="product().name" (blur)="runMlNetAutoCategorize()" placeholder="e.g. Peak Full Cream Milk Powder 400g" class="inp" />
           </div>
 
           <div>
@@ -169,8 +185,13 @@
             <label style="display: block; font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--text3); margin-bottom: 6px;">
               Regular Selling Price (₦) <span style="color: var(--red);">*</span>
             </label>
-            <input type="number" [(ngModel)]="product().sellingPrice" placeholder="0.00" class="inp mono" style="font-size: 15px; font-weight: 700;" />
+            <input type="number" [(ngModel)]="product().sellingPrice" (change)="runMlNetPriceAnomalyCheck()" placeholder="0.00" class="inp mono" style="font-size: 15px; font-weight: 700;" />
             <span style="font-size: 10px; color: var(--text3); display: block; margin-top: 4px;">Standard frontline shelf price per unit.</span>
+            @if (mlPriceAnomaly()?.isAnomaly) {
+              <div style="margin-top:6px;padding:8px 10px;border-radius:8px;background:rgba(245,158,11,0.14);border:1px solid rgba(245,158,11,0.35);color:#f59e0b;font-size:11px;font-weight:700;">
+                ⚠️ {{ mlPriceAnomaly().explanation }}
+              </div>
+            }
           </div>
 
           <div>

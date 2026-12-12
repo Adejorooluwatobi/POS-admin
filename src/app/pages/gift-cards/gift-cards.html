@@ -38,14 +38,26 @@
     </div>
 
     <!-- Navigation Pills -->
-    <div style="display:flex;align-items:center;gap:8px;">
-      <a routerLink="/app/gift-cards/new" class="btn btn-primary" style="display:flex;align-items:center;gap:6px;padding:9px 16px;font-size:12px;border-radius:10px;text-decoration:none;font-weight:700;">
-        <svg style="width:14px;height:14px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-          <line x1="12" y1="5" x2="12" y2="19"></line>
-          <line x1="5" y1="12" x2="19" y2="12"></line>
-        </svg>
-        <span>Issue New Card</span>
-      </a>
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+      @if (contextService.isSuperAdmin()) {
+        <span class="badge" style="padding:7px 12px;border-radius:10px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.3);color:#f59e0b;font-size:11px;font-weight:700;">
+          👁️ SuperAdmin Read-Only Oversight
+        </span>
+      } @else {
+        <button type="button"
+                (click)="showAiBatchStudio.set(!showAiBatchStudio())"
+                class="btn btn-secondary"
+                style="display:flex;align-items:center;gap:6px;padding:9px 14px;font-size:12px;border-radius:10px;border-color:rgba(79,70,229,0.4);background:rgba(79,70,229,0.08);color:var(--accent);font-weight:700;">
+          <span>✨ AI Bulk Issue (1,000+ Print) &amp; Security</span>
+        </button>
+        <a routerLink="/app/gift-cards/new" class="btn btn-primary" style="display:flex;align-items:center;gap:6px;padding:9px 16px;font-size:12px;border-radius:10px;text-decoration:none;font-weight:700;">
+          <svg style="width:14px;height:14px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+          <span>Issue New Card (Manual)</span>
+        </a>
+      }
       <button class="btn btn-secondary" (click)="loadAll()" [disabled]="isLoading()" style="display:flex;align-items:center;gap:6px;padding:9px 14px;font-size:12px;border-radius:10px;">
         <svg [class.animate-spin]="isLoading()" style="width:14px;height:14px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <polyline points="23 4 23 10 17 10"></polyline>
@@ -55,6 +67,101 @@
       </button>
     </div>
   </div>
+
+  <!-- Collapsible POS.AI Batch Generator (1,000 Cards Print Studio) & Empty Balance / Security Block Bar -->
+  @if (showAiBatchStudio() && !contextService.isSuperAdmin()) {
+    <div class="card" style="padding:18px 20px;border-radius:16px;background:var(--surface);border:1.5px solid rgba(79,70,229,0.35);display:grid;grid-template-columns:repeat(auto-fit, minmax(320px, 1fr));gap:18px;">
+      <!-- Left: 1,000-Card Batch & Print Studio -->
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <span style="font-size:13px;font-weight:800;color:var(--text);">✨ AI Bulk Card Generator &amp; Print Studio</span>
+          <span class="badge" style="font-size:10px;padding:2px 8px;border-radius:8px;background:rgba(79,70,229,0.12);color:var(--accent);font-weight:700;">A4 Grid + Thermal Roll</span>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(3, 1fr);gap:10px;">
+          <div>
+            <label style="display:block;font-size:10px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:4px;">Card Quantity</label>
+            <input type="number" [ngModel]="aiBatchQuantity()" (ngModelChange)="aiBatchQuantity.set($event)" min="1" max="5000" class="inp mono" style="height:34px;font-size:12px;" />
+          </div>
+          <div>
+            <label style="display:block;font-size:10px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:4px;">Value Per Card (₦)</label>
+            <input type="number" [ngModel]="aiBatchValue()" (ngModelChange)="aiBatchValue.set($event)" min="0" class="inp mono" style="height:34px;font-size:12px;" />
+          </div>
+          <div>
+            <label style="display:block;font-size:10px;font-weight:700;color:var(--text3);text-transform:uppercase;margin-bottom:4px;">Batch Prefix</label>
+            <input type="text" [ngModel]="aiBatchPrefix()" (ngModelChange)="aiBatchPrefix.set($event)" class="inp mono" style="height:34px;font-size:12px;" />
+          </div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;padding-top:4px;">
+          <button type="button"
+                  (click)="runAiBatchIssueAndPrint('A4Grid')"
+                  [disabled]="isAiProcessing()"
+                  class="btn btn-primary"
+                  style="font-size:11.5px;padding:8px 14px;border-radius:8px;font-weight:700;">
+            🖨️ Issue {{ aiBatchQuantity() | number }} Cards &amp; Print A4 Sheet
+          </button>
+          <button type="button"
+                  (click)="runAiBatchIssueAndPrint('ThermalLabel')"
+                  [disabled]="isAiProcessing()"
+                  class="btn btn-secondary"
+                  style="font-size:11.5px;padding:8px 14px;border-radius:8px;font-weight:700;">
+            🧾 Issue &amp; Print Thermal Roll
+          </button>
+        </div>
+      </div>
+
+      <!-- Right: Empty Balance Audit & Quick Block / Replace Lost Card -->
+      <div style="display:flex;flex-direction:column;gap:10px;border-left:1px solid var(--border);padding-left:16px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <span style="font-size:13px;font-weight:800;color:var(--text);">🛡️ AI Empty Balance Scan &amp; Instant Card Block</span>
+          <button type="button"
+                  (click)="runAiEmptyCardScan()"
+                  [disabled]="isAiProcessing()"
+                  class="btn btn-secondary"
+                  style="font-size:10.5px;padding:4px 10px;border-radius:8px;font-weight:700;">
+            🔍 Scan Empty (₦0.00) Cards
+          </button>
+        </div>
+
+        @if (aiEmptyScanResult()) {
+          <div style="padding:10px 12px;border-radius:10px;background:var(--surface2);border:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:11.5px;">
+            <span>Found <strong>{{ aiEmptyScanResult().totalEmptyCardsCount }}</strong> cards with <strong>₦0.00</strong> balance ({{ aiEmptyScanResult().inactiveOver30DaysCount }} &gt;30 days).</span>
+            @if (aiEmptyScanResult().totalEmptyCardsCount > 0) {
+              <button type="button"
+                      (click)="runAiDeactivateEmptyCards()"
+                      [disabled]="isAiProcessing()"
+                      class="btn btn-primary"
+                      style="font-size:10.5px;padding:5px 10px;border-radius:6px;font-weight:700;">
+                Deactivate All Empty
+              </button>
+            }
+          </div>
+        }
+
+        <div style="display:flex;align-items:center;gap:8px;">
+          <input type="text"
+                 [ngModel]="aiBlockCardQuery()"
+                 (ngModelChange)="aiBlockCardQuery.set($event)"
+                 placeholder="Enter Card # (e.g. GC-8842) or Holder Name..."
+                 class="inp"
+                 style="flex:1;height:34px;font-size:12px;" />
+          <button type="button"
+                  (click)="runAiQuickSecurityAction('Block')"
+                  [disabled]="isAiProcessing()"
+                  class="btn btn-secondary"
+                  style="height:34px;padding:0 12px;font-size:11px;border-radius:8px;color:var(--red);border-color:rgba(239,68,68,0.35);font-weight:700;">
+            🚫 Block Card
+          </button>
+          <button type="button"
+                  (click)="runAiQuickSecurityAction('ReplaceLost')"
+                  [disabled]="isAiProcessing()"
+                  class="btn btn-secondary"
+                  style="height:34px;padding:0 12px;font-size:11px;border-radius:8px;font-weight:700;">
+            🔄 Replace Lost
+          </button>
+        </div>
+      </div>
+    </div>
+  }
 
   <!-- Portfolio Bento Metrics -->
   <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(240px, 1fr));gap:14px;">
@@ -518,6 +625,31 @@
           </tbody>
         </table>
       </div>
+
+      <!-- Pagination Controls -->
+      @if (totalPages() > 1) {
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-top:1px solid var(--border);background:var(--surface2);font-size:12px;">
+          <span style="color:var(--text3);">
+            Showing page <strong style="color:var(--text);">{{ currentPage() }}</strong> of <strong style="color:var(--text);">{{ totalPages() }}</strong> ({{ totalCardsCount() }} total cards)
+          </span>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <button type="button"
+                    (click)="goToPage(currentPage() - 1)"
+                    [disabled]="currentPage() <= 1 || isLoading()"
+                    class="btn btn-secondary"
+                    style="padding:6px 12px;font-size:11.5px;border-radius:8px;">
+              ← Previous
+            </button>
+            <button type="button"
+                    (click)="goToPage(currentPage() + 1)"
+                    [disabled]="currentPage() >= totalPages() || isLoading()"
+                    class="btn btn-secondary"
+                    style="padding:6px 12px;font-size:11.5px;border-radius:8px;">
+              Next →
+            </button>
+          </div>
+        </div>
+      }
     </div>
   }
 </div>

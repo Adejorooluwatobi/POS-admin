@@ -6,6 +6,7 @@ import { ProductService } from '../../../services/product.service';
 import { CategoryService } from '../../../services/category.service';
 import { StoreService } from '../../../services/store.service';
 import { AuthService } from '../../../services/auth.service';
+import { AiService } from '../../../services/ai.service';
 
 @Component({
   selector: 'app-product-form',
@@ -22,6 +23,12 @@ export class ProductFormComponent implements OnInit {
 
   public categories = signal<any[]>([]);
   public stores = signal<any[]>([]);
+
+  // ML.NET Live Assist State
+  public mlCategoryPrediction = signal<any>(null);
+  public mlPriceAnomaly = signal<any>(null);
+  public isPredictingCategory = signal<boolean>(false);
+  public initialLoadedSellingPrice = signal<number>(0);
 
   // Product Form Model
   public product = signal<any>({
@@ -65,7 +72,8 @@ export class ProductFormComponent implements OnInit {
     private productService: ProductService,
     private categoryService: CategoryService,
     private storeService: StoreService,
-    public authService: AuthService
+    public authService: AuthService,
+    public aiService: AiService
   ) {}
 
   async ngOnInit() {
@@ -225,5 +233,51 @@ export class ProductFormComponent implements OnInit {
 
   goBack() {
     this.router.navigate(['/app/products']);
+  }
+
+  async runMlNetAutoCategorize() {
+    const p = this.product();
+    if (!p.name || !p.name.trim()) return;
+
+    this.isPredictingCategory.set(true);
+    try {
+      const pred = await this.aiService.predictCategory(p.name, p.description, p.brand);
+      this.mlCategoryPrediction.set(pred);
+
+      if (pred.matchedTenantCategoryId) {
+        this.product.update(cur => ({ ...cur, categoryId: pred.matchedTenantCategoryId }));
+      } else {
+        const matched = this.categories().find(c =>
+          (c.name || '').toLowerCase().includes((pred.predictedCategory || '').split(' ')[0].toLowerCase())
+        );
+        if (matched) {
+          this.product.update(cur => ({ ...cur, categoryId: matched.id }));
+        }
+      }
+
+      if (!p.masterSku || !p.masterSku.trim()) {
+        const tag = (pred.predictedCategory || 'GEN').substring(0, 3).toUpperCase();
+        const rand = Math.floor(100 + Math.random() * 900);
+        this.product.update(cur => ({ ...cur, masterSku: `SKU-${tag}-${rand}` }));
+      }
+    } catch (e) {
+      console.error('ML.NET categorize error', e);
+    } finally {
+      this.isPredictingCategory.set(false);
+    }
+  }
+
+  async runMlNetPriceAnomalyCheck() {
+    const p = this.product();
+    const proposed = Number(p.sellingPrice) || 0;
+    const baseline = this.initialLoadedSellingPrice() || (Number(p.costPrice) > 0 ? Number(p.costPrice) * 1.3 : proposed);
+    if (proposed <= 0 || baseline <= 0) return;
+
+    try {
+      const res = await this.aiService.checkPriceAnomaly(p.name || 'Product', baseline, proposed, this.productId() || undefined);
+      this.mlPriceAnomaly.set(res);
+    } catch (e) {
+      console.error('ML.NET price anomaly check error', e);
+    }
   }
 }

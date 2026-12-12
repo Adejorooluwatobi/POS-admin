@@ -5,6 +5,7 @@ import { AuthService } from '../../services/auth.service';
 import { ContextService } from '../../services/context.service';
 import { ThemeService } from '../../services/theme.service';
 import { SidebarService } from '../../services/sidebar.service';
+import { AiService } from '../../services/ai.service';
 
 @Component({
   selector: 'app-header',
@@ -24,6 +25,7 @@ export class HeaderComponent implements OnDestroy {
     public contextService: ContextService,
     public themeService: ThemeService,
     public sidebarService: SidebarService,
+    public aiService: AiService,
     private router: Router
   ) {
     this.startClock();
