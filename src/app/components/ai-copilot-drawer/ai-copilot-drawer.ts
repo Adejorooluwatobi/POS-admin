@@ -19,7 +19,8 @@ export interface AiChatSession {
   id: string;
   title: string;
   updatedAt: string;
-  messages: AiChatMessage[];
+  messageCount?: number;
+  messages?: AiChatMessage[];
 }
 
 @Component({
@@ -59,11 +60,16 @@ export class AiCopilotDrawerComponent implements OnInit, OnDestroy {
   private readonly boundMouseMove = (e: MouseEvent) => this.onGlobalMouseMove(e);
   private readonly boundMouseUp = () => this.onGlobalMouseUp();
 
-  // ── Chat History Sidebar ──
+  // ── Chat History Sidebar (Account-Synced PostgreSQL) ──
   public showHistorySidebar = signal<boolean>(false);
   public chatSessions = signal<AiChatSession[]>([]);
   public activeSessionId = signal<string>('');
   public historySearchQuery = signal<string>('');
+  public isLoadingHistory = signal<boolean>(false);
+  public isLoadingSessionDetail = signal<boolean>(false);
+  public historySyncMode = signal<'cloud' | 'offline'>('cloud');
+  public confirmingClearAllHistory = signal<boolean>(false);
+  public isClearingHistory = signal<boolean>(false);
 
   // ── Model Selector & Quota Exhaustion Alerts ──
   public selectedProvider = signal<'Auto' | 'Gemini' | 'Groq' | 'Offline'>('Auto');
@@ -229,7 +235,7 @@ export class AiCopilotDrawerComponent implements OnInit, OnDestroy {
       if (isOpen) {
         untracked(() => {
           this.isMinimized.set(false);
-          this.loadSessionsFromStorage();
+          this.loadSessionsFromServer();
           if (this.messages().length === 0) {
             this.startNewChat();
           }
@@ -241,7 +247,7 @@ export class AiCopilotDrawerComponent implements OnInit, OnDestroy {
 
   ngOnInit() {
     this.restoreWindowPreferences();
-    this.loadSessionsFromStorage();
+    this.loadSessionsFromServer();
     this.startNewChat();
     this.aiService.getStatus().then(st => this.syncQuotaStateFromStatus(st)).catch(() => {});
     if (typeof window !== 'undefined') {
@@ -416,15 +422,23 @@ export class AiCopilotDrawerComponent implements OnInit, OnDestroy {
 
   public toggleHistorySidebar() {
     this.showHistorySidebar.update(v => !v);
-    if (this.showHistorySidebar() && this.windowWidth() < 640 && typeof window !== 'undefined') {
-      const targetW = Math.min(720, Math.floor(window.innerWidth * 0.92));
-      const diff = targetW - this.windowWidth();
-      this.windowWidth.set(targetW);
-      this.windowX.set(Math.max(12, this.windowX() - diff));
+    if (this.showHistorySidebar()) {
+      this.loadSessionsFromServer();
+      if (this.windowWidth() < 640 && typeof window !== 'undefined') {
+        const targetW = Math.min(720, Math.floor(window.innerWidth * 0.92));
+        const diff = targetW - this.windowWidth();
+        this.windowWidth.set(targetW);
+        this.windowX.set(Math.max(12, this.windowX() - diff));
+      }
     }
   }
 
-  // ── Chat History Persistence (Per User + Tenant) ──────────────────────
+  // ── Account-Synced PostgreSQL Chat History (Private Per User) ─────────
+
+  private isServerSessionGuid(id: string | null | undefined): boolean {
+    if (!id) return false;
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+  }
 
   private getHistoryStorageKey(): string {
     const user = this.authService.currentUser();
@@ -433,47 +447,48 @@ export class AiCopilotDrawerComponent implements OnInit, OnDestroy {
     return `retailos_ai_chat_history_${userId}_${tenantId}`;
   }
 
-  private loadSessionsFromStorage() {
-    if (typeof window === 'undefined') return;
+  private formatMessageTime(iso: string | null | undefined): string {
     try {
-      const raw = localStorage.getItem(this.getHistoryStorageKey());
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          this.chatSessions.set(parsed);
-          return;
-        }
-      }
-      this.chatSessions.set([]);
+      const d = iso ? new Date(iso) : new Date();
+      return d.toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit' });
     } catch {
-      this.chatSessions.set([]);
+      return '';
     }
   }
 
-  private persistActiveSession() {
-    if (typeof window === 'undefined') return;
-    const msgs = this.messages();
-    const firstUser = msgs.find(m => m.role === 'user');
-    if (!firstUser) return; // Don't clutter history with empty welcome-only chats
-
-    const sessionId = this.activeSessionId() || `chat_${Date.now()}`;
-    this.activeSessionId.set(sessionId);
-
-    const title = firstUser.text.length > 46 ? firstUser.text.slice(0, 46) + '…' : firstUser.text;
-    const updated: AiChatSession = {
-      id: sessionId,
-      title,
-      updatedAt: new Date().toISOString(),
-      messages: msgs.slice(-60)
-    };
-
-    const existing = this.chatSessions().filter(s => s.id !== sessionId);
-    const next = [updated, ...existing].slice(0, 30);
-    this.chatSessions.set(next);
-
+  public async loadSessionsFromServer() {
+    this.isLoadingHistory.set(true);
     try {
-      localStorage.setItem(this.getHistoryStorageKey(), JSON.stringify(next));
-    } catch {}
+      const rows = await this.aiService.getChatHistorySessions(undefined, 40);
+      const mapped: AiChatSession[] = (rows || []).map((r: any) => ({
+        id: r.id,
+        title: r.title || 'Untitled conversation',
+        updatedAt: r.updatedAt || r.createdAt || new Date().toISOString(),
+        messageCount: typeof r.messageCount === 'number' ? r.messageCount : 0
+      }));
+      this.chatSessions.set(mapped);
+      this.historySyncMode.set('cloud');
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(this.getHistoryStorageKey(), JSON.stringify(mapped));
+        } catch {}
+      }
+    } catch {
+      this.historySyncMode.set('offline');
+      if (typeof window !== 'undefined') {
+        try {
+          const raw = localStorage.getItem(this.getHistoryStorageKey());
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+              this.chatSessions.set(parsed);
+            }
+          }
+        } catch {}
+      }
+    } finally {
+      this.isLoadingHistory.set(false);
+    }
   }
 
   public filteredChatSessions(): AiChatSession[] {
@@ -482,26 +497,107 @@ export class AiCopilotDrawerComponent implements OnInit, OnDestroy {
     if (!q) return list;
     return list.filter(s =>
       s.title.toLowerCase().includes(q) ||
-      s.messages.some(m => m.text.toLowerCase().includes(q))
+      (s.messages || []).some(m => m.text.toLowerCase().includes(q))
     );
   }
 
-  public loadChatSession(session: AiChatSession) {
+  public async loadChatSession(session: AiChatSession) {
     this.stopSpeaking();
     this.activeSessionId.set(session.id);
-    this.messages.set([...session.messages]);
     this.actionFeedback.set(null);
+
+    if (this.isServerSessionGuid(session.id)) {
+      this.isLoadingSessionDetail.set(true);
+      try {
+        const detail = await this.aiService.getChatSessionDetail(session.id);
+        const mapped: AiChatMessage[] = (detail?.messages || []).map((m: any) => ({
+          role: m.role === 'user' ? 'user' : 'assistant',
+          text: m.text || '',
+          provider: m.provider || undefined,
+          tools: Array.isArray(m.tools) ? m.tools : [],
+          actionCards: Array.isArray(m.actionCards) ? m.actionCards : [],
+          timestamp: this.formatMessageTime(m.createdAt)
+        }));
+        this.messages.set(mapped.length > 0 ? mapped : [
+          {
+            role: 'assistant',
+            text: this.buildDynamicWelcomeMessage(),
+            provider: 'RetailOS AI Agent • Synced',
+            tools: [],
+            actionCards: [],
+            timestamp: this.formatMessageTime(null)
+          }
+        ]);
+      } catch {
+        this.actionFeedback.set('Could not load conversation from server.');
+      } finally {
+        this.isLoadingSessionDetail.set(false);
+      }
+    } else if (session.messages && session.messages.length > 0) {
+      this.messages.set([...session.messages]);
+    }
   }
 
-  public deleteChatSession(sessionId: string, event: MouseEvent) {
+  public async deleteChatSession(sessionId: string, event: MouseEvent) {
     event.stopPropagation();
     const next = this.chatSessions().filter(s => s.id !== sessionId);
     this.chatSessions.set(next);
-    try {
-      localStorage.setItem(this.getHistoryStorageKey(), JSON.stringify(next));
-    } catch {}
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(this.getHistoryStorageKey(), JSON.stringify(next));
+      } catch {}
+    }
     if (this.activeSessionId() === sessionId) {
       this.startNewChat();
+    }
+    if (this.isServerSessionGuid(sessionId)) {
+      try {
+        await this.aiService.deleteChatHistorySession(sessionId);
+        this.actionFeedback.set('✓ Chat removed from your synced history.');
+      } catch {
+        this.actionFeedback.set('Could not delete chat on server — refreshing list.');
+        this.loadSessionsFromServer().catch(() => {});
+      }
+    }
+  }
+
+  public requestClearAllHistory() {
+    if (this.chatSessions().length === 0) return;
+    this.confirmingClearAllHistory.set(true);
+  }
+
+  public cancelClearAllHistory() {
+    this.confirmingClearAllHistory.set(false);
+  }
+
+  public async confirmClearAllHistory() {
+    if (this.isClearingHistory()) return;
+    this.isClearingHistory.set(true);
+    try {
+      const res = await this.aiService.clearAllChatHistorySessions();
+      const count = res?.archivedCount ?? this.chatSessions().length;
+      this.chatSessions.set([]);
+      this.confirmingClearAllHistory.set(false);
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.removeItem(this.getHistoryStorageKey());
+        } catch {}
+      }
+      this.startNewChat();
+      this.actionFeedback.set(`✓ Cleared ${count} saved chat(s) from your account history.`);
+    } catch {
+      // Fallback: if offline, clear local cache so user isn't stuck
+      this.chatSessions.set([]);
+      this.confirmingClearAllHistory.set(false);
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.removeItem(this.getHistoryStorageKey());
+        } catch {}
+      }
+      this.startNewChat();
+      this.actionFeedback.set('Cleared local cached history (server unreachable).');
+    } finally {
+      this.isClearingHistory.set(false);
     }
   }
 
@@ -717,7 +813,7 @@ export class AiCopilotDrawerComponent implements OnInit, OnDestroy {
 
   public startNewChat() {
     this.stopSpeaking();
-    this.activeSessionId.set(`chat_${Date.now()}`);
+    this.activeSessionId.set('');
     const status = this.aiService.systemStatus();
     const providerLabel = status?.hasApiKeyConfigured
       ? (status.isFailoverActive
@@ -768,19 +864,20 @@ export class AiCopilotDrawerComponent implements OnInit, OnDestroy {
 
     const now = new Date().toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit' });
     this.messages.update(list => [...list, { role: 'user', text, timestamp: now }]);
-    this.persistActiveSession();
     this.promptInput.set('');
     this.isProcessing.set(true);
     this.actionFeedback.set(null);
 
     try {
       const storeId = this.contextService.selectedStoreId() || undefined;
+      const serverSessionId = this.isServerSessionGuid(this.activeSessionId()) ? this.activeSessionId() : null;
       const res = await this.aiService.copilotChat(
         text,
         storeId,
         this.router.url,
         history,
-        this.selectedProvider()
+        this.selectedProvider(),
+        serverSessionId
       );
 
       // Sync inline form defaults if a ProductCreationWizard or InventoryUpdateWizard card was returned
@@ -918,7 +1015,10 @@ export class AiCopilotDrawerComponent implements OnInit, OnDestroy {
           timestamp: new Date().toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit' })
         }
       ]);
-      this.persistActiveSession();
+      if (res.sessionId) {
+        this.activeSessionId.set(res.sessionId);
+        this.loadSessionsFromServer().catch(() => {});
+      }
 
       // Update Quota Exhaustion Banner & live status immediately
       if (res.isQuotaWarning || res.quotaAlertBanner || res.allCloudQuotasExhausted || res.providerUsed?.includes('Failover')) {
@@ -985,17 +1085,10 @@ export class AiCopilotDrawerComponent implements OnInit, OnDestroy {
         commitNow: true
       });
       this.actionFeedback.set(`✓ ${res.promptQuestionOrSummary}`);
-      this.messages.update(list => [
-        ...list,
-        {
-          role: 'assistant',
-          text: res.promptQuestionOrSummary,
-          provider: 'RetailOS AI Agent • Live DB & ML.NET',
-          tools: ['CatalogInventoryAiTools.InteractiveCreateProduct'],
-          actionCards: [],
-          timestamp: new Date().toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit' })
-        }
-      ]);
+      this.appendAssistantActionResult(
+        res.promptQuestionOrSummary,
+        'CatalogInventoryAiTools.InteractiveCreateProduct'
+      );
       this.inlineProductForm = { name: '', sellingPrice: null, costPrice: null, initialStockQuantity: null };
     } catch (e: any) {
       this.actionFeedback.set(e?.error?.message || 'Failed to create product.');
@@ -1022,17 +1115,10 @@ export class AiCopilotDrawerComponent implements OnInit, OnDestroy {
         commitNow: true
       });
       this.actionFeedback.set(`✓ ${res.promptQuestionOrSummary}`);
-      this.messages.update(list => [
-        ...list,
-        {
-          role: 'assistant',
-          text: res.promptQuestionOrSummary,
-          provider: 'RetailOS AI Agent • Live DB',
-          tools: ['CatalogInventoryAiTools.InteractiveUpdateInventory'],
-          actionCards: [],
-          timestamp: new Date().toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit' })
-        }
-      ]);
+      this.appendAssistantActionResult(
+        res.promptQuestionOrSummary,
+        'CatalogInventoryAiTools.InteractiveUpdateInventory'
+      );
       this.inlineInventoryForm = { productNameOrSku: '', quantity: null, mode: 'Add' };
     } catch (e: any) {
       this.actionFeedback.set(e?.error?.message || 'Failed to update inventory.');
@@ -1042,6 +1128,7 @@ export class AiCopilotDrawerComponent implements OnInit, OnDestroy {
   }
 
   private appendAssistantActionResult(text: string, toolName: string, extraCard?: any) {
+    const actionCards = extraCard ? [extraCard] : [];
     this.messages.update(list => [
       ...list,
       {
@@ -1049,11 +1136,21 @@ export class AiCopilotDrawerComponent implements OnInit, OnDestroy {
         text,
         provider: 'RetailOS AI Agent • Live DB',
         tools: [toolName],
-        actionCards: extraCard ? [extraCard] : [],
+        actionCards,
         timestamp: new Date().toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit' })
       }
     ]);
-    this.persistActiveSession();
+
+    const sid = this.activeSessionId();
+    if (this.isServerSessionGuid(sid)) {
+      this.aiService.appendChatSessionMessage(sid, {
+        role: 'assistant',
+        text,
+        provider: 'RetailOS AI Agent • Live DB',
+        tools: [toolName],
+        actionCards
+      }).then(() => this.loadSessionsFromServer()).catch(() => {});
+    }
   }
 
   async submitInlineCustomerCreation() {
@@ -1273,17 +1370,7 @@ export class AiCopilotDrawerComponent implements OnInit, OnDestroy {
           commitNow: true
         });
         this.actionFeedback.set(`✓ ${res.summary}`);
-        this.messages.update(list => [
-          ...list,
-          {
-            role: 'assistant',
-            text: res.summary,
-            provider: 'RetailOS AI Agent • Live DB',
-            tools: ['GiftCardAiTools.DeleteGiftCardsByFilter'],
-            actionCards: [],
-            timestamp: new Date().toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit' })
-          }
-        ]);
+        this.appendAssistantActionResult(res.summary, 'GiftCardAiTools.DeleteGiftCardsByFilter');
       } else if (card.cardType === 'ProductCreationWizard') {
         if (card.payload?.wasCreated) {
           this.aiService.isCopilotOpen.set(false);

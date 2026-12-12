@@ -100,7 +100,8 @@ export class AiService {
     storeId?: string,
     currentPage?: string,
     history?: { role: string; content: string }[],
-    preferredProvider?: string
+    preferredProvider?: string,
+    sessionId?: string | null
   ): Promise<any> {
     const validStore = storeId && storeId !== 'ALL' && storeId !== 'all' ? storeId : null;
     const res = await firstValueFrom(this.http.post<any>(`${this.apiUrl}/copilot/chat`, {
@@ -108,10 +109,43 @@ export class AiService {
       storeId: validStore,
       currentPage,
       history: history || [],
-      preferredProvider: preferredProvider || 'Auto'
+      preferredProvider: preferredProvider || 'Auto',
+      sessionId: sessionId || null
     }));
     this.lastCopilotResponse.set(res);
     return res;
+  }
+
+  // Account-Synced PostgreSQL Chat History
+  async getChatHistorySessions(search?: string, limit: number = 30): Promise<any[]> {
+    let params = new HttpParams().set('limit', limit);
+    if (search && search.trim()) params = params.set('search', search.trim());
+    return await firstValueFrom(this.http.get<any[]>(`${this.apiUrl}/history/sessions`, { params }));
+  }
+
+  async getChatSessionDetail(sessionId: string): Promise<any> {
+    return await firstValueFrom(this.http.get<any>(`${this.apiUrl}/history/sessions/${sessionId}`));
+  }
+
+  async appendChatSessionMessage(
+    sessionId: string,
+    body: {
+      role: string;
+      text: string;
+      provider?: string;
+      tools?: string[];
+      actionCards?: any[];
+    }
+  ): Promise<any> {
+    return await firstValueFrom(this.http.post<any>(`${this.apiUrl}/history/sessions/${sessionId}/messages`, body));
+  }
+
+  async deleteChatHistorySession(sessionId: string): Promise<any> {
+    return await firstValueFrom(this.http.delete<any>(`${this.apiUrl}/history/sessions/${sessionId}`));
+  }
+
+  async clearAllChatHistorySessions(): Promise<{ archivedCount: number }> {
+    return await firstValueFrom(this.http.delete<{ archivedCount: number }>(`${this.apiUrl}/history/sessions`));
   }
 
   // Live Directory Queries
