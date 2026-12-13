@@ -74,10 +74,30 @@ export class RoleDetailComponent implements OnInit {
     }
   }
 
-  getSystemRoleName(systemRole: number | undefined): string {
+  getSystemRoleName(systemRole: number | string | undefined): string {
+    if (typeof systemRole === 'string') {
+      const normalized = systemRole.trim().toLowerCase().replace(/[\s/_-]+/g, '');
+      switch (normalized) {
+        case '0':
+        case 'superadmin': return 'System Administrator';
+        case '1':
+        case 'tenantadmin': return 'Tenant Administrator';
+        case '2':
+        case 'storemanager': return 'Store Manager';
+        case '3':
+        case 'cashier': return 'Cashier / Store Associate';
+        case '4':
+        case 'supervisor': return 'Supervisor';
+        case '5':
+        case 'manager':
+        case 'generalmanager': return 'General Manager';
+        default: return systemRole;
+      }
+    }
+
     switch (systemRole) {
       case 0: return 'System Administrator';
-      case 1: return 'Manager';
+      case 1: return 'Tenant Administrator';
       case 2: return 'Store Manager';
       case 3: return 'Cashier / Store Associate';
       case 4: return 'Supervisor';

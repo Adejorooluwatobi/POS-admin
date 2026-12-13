@@ -86,7 +86,7 @@ export class RoleFormComponent implements OnInit {
       this.role.set({
         name: data.name || '',
         description: data.description || '',
-        systemRole: typeof data.systemRole === 'number' ? data.systemRole : 3,
+        systemRole: this.mapSystemRoleToId(data.systemRole),
         isActive: data.isActive !== undefined ? data.isActive : true,
         permissions: data.permissions || {}
       });
@@ -97,8 +97,34 @@ export class RoleFormComponent implements OnInit {
     }
   }
 
+  private mapSystemRoleToId(role: string | number | undefined | null): number {
+    if (typeof role === 'number' && !Number.isNaN(role)) return role;
+    if (typeof role === 'string') {
+      const trimmed = role.trim();
+      if (/^\d+$/.test(trimmed)) return Number(trimmed);
+      const normalized = trimmed.toLowerCase().replace(/[\s/_-]+/g, '');
+      const map: Record<string, number> = {
+        superadmin: 0,
+        tenantadmin: 1,
+        storemanager: 2,
+        branchmanager: 2,
+        cashier: 3,
+        cashierassociate: 3,
+        supervisor: 4,
+        shiftsupervisor: 4,
+        manager: 5,
+        generalmanager: 5
+      };
+      if (normalized in map) return map[normalized];
+    }
+    return 3;
+  }
+
   applyTemplate(systemRoleId: number) {
     const r = this.role();
+    if (this.isEditMode() && r.systemRole === systemRoleId) {
+      return;
+    }
     const perms: { [key: string]: boolean } = {};
 
     if (systemRoleId === 2) { // Store Manager
