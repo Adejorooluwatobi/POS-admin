@@ -101,7 +101,12 @@ export class AiService {
     currentPage?: string,
     history?: { role: string; content: string }[],
     preferredProvider?: string,
-    sessionId?: string | null
+    sessionId?: string | null,
+    imageBase64?: string | null,
+    imageMimeType?: string | null,
+    attachmentBase64?: string | null,
+    attachmentFileName?: string | null,
+    attachmentMimeType?: string | null
   ): Promise<any> {
     const validStore = storeId && storeId !== 'ALL' && storeId !== 'all' ? storeId : null;
     const res = await firstValueFrom(this.http.post<any>(`${this.apiUrl}/copilot/chat`, {
@@ -110,10 +115,135 @@ export class AiService {
       currentPage,
       history: history || [],
       preferredProvider: preferredProvider || 'Auto',
-      sessionId: sessionId || null
+      sessionId: sessionId || null,
+      imageBase64: imageBase64 || null,
+      imageMimeType: imageMimeType || null,
+      attachmentBase64: attachmentBase64 || null,
+      attachmentFileName: attachmentFileName || null,
+      attachmentMimeType: attachmentMimeType || null
     }));
     this.lastCopilotResponse.set(res);
     return res;
+  }
+
+  async copilotChatStream(
+    payload: {
+      prompt: string;
+      storeId?: string;
+      currentPage?: string;
+      history?: { role: string; content: string }[];
+      preferredProvider?: string;
+      sessionId?: string | null;
+      imageBase64?: string | null;
+      imageMimeType?: string | null;
+      attachmentBase64?: string | null;
+      attachmentFileName?: string | null;
+      attachmentMimeType?: string | null;
+      tenantId?: string | null;
+    },
+    callbacks: {
+      onStep?: (label: string) => void;
+      onChunk?: (chunkText: string) => void;
+    }
+  ): Promise<any> {
+    const validStore = payload.storeId && payload.storeId !== 'ALL' && payload.storeId !== 'all' ? payload.storeId : null;
+    const body = {
+      prompt: payload.prompt,
+      storeId: validStore,
+      currentPage: payload.currentPage,
+      history: payload.history || [],
+      preferredProvider: payload.preferredProvider || 'Auto',
+      sessionId: payload.sessionId || null,
+      imageBase64: payload.imageBase64 || null,
+      imageMimeType: payload.imageMimeType || null,
+      attachmentBase64: payload.attachmentBase64 || null,
+      attachmentFileName: payload.attachmentFileName || null,
+      attachmentMimeType: payload.attachmentMimeType || null
+    };
+
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      const token = typeof window !== 'undefined' ? localStorage.getItem('retail_os_token') : null;
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      if (payload.tenantId) headers['X-Tenant-Id'] = payload.tenantId;
+      if (validStore) headers['X-Store-Id'] = validStore;
+
+      const resp = await fetch(`${this.apiUrl}/copilot/chat-stream`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body)
+      });
+
+      if (!resp.ok || !resp.body) {
+        return await this.copilotChat(
+          payload.prompt, payload.storeId, payload.currentPage, payload.history,
+          payload.preferredProvider, payload.sessionId, payload.imageBase64, payload.imageMimeType,
+          payload.attachmentBase64, payload.attachmentFileName, payload.attachmentMimeType
+        );
+      }
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let finalResult: any = null;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        const frames = buffer.split('\n\n');
+        buffer = frames.pop() || '';
+
+        for (const frame of frames) {
+          const lines = frame.split('\n');
+          let evtName = 'message';
+          let dataStr = '';
+          for (const line of lines) {
+            if (line.startsWith('event:')) evtName = line.slice(6).trim();
+            else if (line.startsWith('data:')) dataStr += line.slice(5).trim();
+          }
+          if (!dataStr) continue;
+          try {
+            const parsed = JSON.parse(dataStr);
+            if (evtName === 'step' && parsed?.label) callbacks.onStep?.(parsed.label);
+            else if (evtName === 'chunk' && typeof parsed?.text === 'string') callbacks.onChunk?.(parsed.text);
+            else if (evtName === 'done') finalResult = parsed;
+            else if (evtName === 'error') throw new Error(parsed?.message || 'Stream error');
+          } catch (innerErr: any) {
+            if (evtName === 'error') throw innerErr;
+          }
+        }
+      }
+
+      if (finalResult) {
+        this.lastCopilotResponse.set(finalResult);
+        return finalResult;
+      }
+    } catch {
+      // Graceful fallback to standard POST endpoint
+    }
+
+    return await this.copilotChat(
+      payload.prompt, payload.storeId, payload.currentPage, payload.history,
+      payload.preferredProvider, payload.sessionId, payload.imageBase64, payload.imageMimeType,
+      payload.attachmentBase64, payload.attachmentFileName, payload.attachmentMimeType
+    );
+  }
+
+  async downloadAttachmentBlob(attachmentId: string): Promise<Blob> {
+    return await firstValueFrom(this.http.get(`${this.apiUrl}/attachments/${attachmentId}`, { responseType: 'blob' }));
+  }
+
+  async getDailyBriefing(): Promise<any> {
+    return await firstValueFrom(this.http.get<any>(`${this.apiUrl}/intelligence/daily-briefing`));
+  }
+
+  async submitMessageFeedback(messageId: string, rating: 1 | -1 | 0, note?: string): Promise<any> {
+    return await firstValueFrom(this.http.post<any>(`${this.apiUrl}/history/messages/${messageId}/feedback`, {
+      rating,
+      note: note || null
+    }));
   }
 
   // Account-Synced PostgreSQL Chat History
