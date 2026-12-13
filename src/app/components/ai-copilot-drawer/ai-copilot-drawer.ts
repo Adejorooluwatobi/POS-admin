@@ -1500,10 +1500,10 @@ export class AiCopilotDrawerComponent implements OnInit, OnDestroy {
         await this.submitInlinePromotionCreation();
       } else if (card.cardType === 'TenantCreationWizard') {
         await this.submitInlineTenantCreation();
-      } else if (card.cardType === 'CustomerDirectory') {
+      } else if (card.cardType === 'CustomerDirectory' || card.cardType === 'CustomerDeepProfile') {
         this.aiService.isCopilotOpen.set(false);
         this.router.navigate(['/app/customers']);
-      } else if (card.cardType === 'StaffDirectory' || card.cardType === 'StaffCredentialsCard') {
+      } else if (card.cardType === 'StaffDirectory' || card.cardType === 'StaffCredentialsCard' || card.cardType === 'StaffPerformanceLeaderboard') {
         this.aiService.isCopilotOpen.set(false);
         this.router.navigate(['/app/staff']);
       } else if (card.cardType === 'TenantCredentialsCard') {
@@ -1512,12 +1512,27 @@ export class AiCopilotDrawerComponent implements OnInit, OnDestroy {
       } else if (card.cardType === 'RoleDirectory') {
         this.aiService.isCopilotOpen.set(false);
         this.router.navigate(['/app/roles']);
-      } else if (card.cardType === 'ProductDirectory') {
+      } else if (card.cardType === 'ProductDirectory' || card.cardType === 'ProductCatalogList' || card.cardType === 'ProductDeepProfile') {
         this.aiService.isCopilotOpen.set(false);
         this.router.navigate(['/app/products']);
-      } else if (card.cardType === 'CategoryDirectory') {
+      } else if (card.cardType === 'CategoryDirectory' || card.cardType === 'CategoryDeepList') {
         this.aiService.isCopilotOpen.set(false);
         this.router.navigate(['/app/categories']);
+      } else if (card.cardType === 'TerminalPerformanceLeaderboard') {
+        this.aiService.isCopilotOpen.set(false);
+        this.router.navigate(['/app/terminals']);
+      } else if (card.cardType === 'TillSessionDeepList') {
+        this.aiService.isCopilotOpen.set(false);
+        this.router.navigate(['/app/till-sessions']);
+      } else if (card.cardType === 'PurchaseCardForensics') {
+        this.aiService.isCopilotOpen.set(false);
+        this.router.navigate(['/app/transactions']);
+      } else if (card.cardType === 'AuditLogDeepList') {
+        this.aiService.isCopilotOpen.set(false);
+        this.router.navigate(['/app/audit-logs']);
+      } else if (card.cardType === 'ExpiringBatchesReport') {
+        this.aiService.isCopilotOpen.set(false);
+        this.router.navigate(['/app/inventory']);
       } else if (card.cardType === 'PromotionDirectory') {
         this.aiService.isCopilotOpen.set(false);
         this.router.navigate(['/app/promotions']);
