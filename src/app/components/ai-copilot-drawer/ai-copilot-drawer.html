@@ -86,6 +86,23 @@
             <option value="Offline">🟡 Offline ML.NET</option>
           </select>
 
+          <!-- Proactive Daily Briefing Button with Alert Badge -->
+          <button type="button"
+                  (click)="openDailyBriefingInChat()"
+                  [disabled]="isLoadingBriefing()"
+                  class="btn btn-secondary"
+                  style="height:26px;padding:0 7px;border-radius:7px;display:flex;align-items:center;justify-content:center;gap:4px;font-size:11px;font-weight:700;position:relative;"
+                  [style.borderColor]="(dailyBriefing()?.criticalAlerts || 0) > 0 ? '#ef4444' : ((dailyBriefing()?.totalAlerts || 0) > 0 ? '#d97706' : 'var(--border)')"
+                  title="Open Proactive Daily Retail Briefing (Expiry, Stockouts, Deliveries, Cash Variances)">
+            <span>☀️</span>
+            @if ((dailyBriefing()?.totalAlerts || 0) > 0) {
+              <span style="font-size:9px;font-weight:800;padding:0 4px;border-radius:999px;color:#fff;"
+                    [style.background]="(dailyBriefing()?.criticalAlerts || 0) > 0 ? '#ef4444' : '#d97706'">
+                {{ dailyBriefing()?.totalAlerts }}
+              </span>
+            }
+          </button>
+
           @if (isTtsSupported) {
             <button type="button"
                     (click)="toggleAutoReadReplies()"
@@ -270,8 +287,10 @@
           </div>
         }
 
-        <!-- Main Chat Column -->
-        <div style="flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden;">
+        <!-- Main Chat Column (Supports Drag & Drop File Uploads) -->
+        <div (dragover)="onDragOver($event)"
+             (drop)="onDropFile($event)"
+             style="flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden;">
 
     <!-- Collapsible ML.NET Custom Model Training & Multi-Provider Panel -->
     @if (showMlStudio()) {
@@ -406,6 +425,27 @@
                [style.background]="msg.role === 'user' ? 'var(--accent)' : 'var(--surface2)'"
                [style.color]="msg.role === 'user' ? '#fff' : 'var(--text)'"
                [style.border]="msg.role === 'user' ? 'none' : '1px solid var(--border)'">
+            @if (msg.imagePreviewUrl) {
+              <img [src]="msg.imagePreviewUrl"
+                   alt="Uploaded document"
+                   style="max-width:100%;max-height:170px;border-radius:8px;margin-bottom:7px;border:1px solid rgba(255,255,255,0.28);display:block;" />
+            }
+            @if (msg.attachment) {
+              <div style="margin-bottom:7px;padding:6px 9px;border-radius:8px;background:rgba(255,255,255,0.16);border:1px solid rgba(255,255,255,0.28);display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;">
+                <span style="display:flex;align-items:center;gap:5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                  <span>{{ getFileTypeIcon(msg.attachment.fileName, msg.attachment.contentType) }}</span>
+                  <strong style="overflow:hidden;text-overflow:ellipsis;">{{ msg.attachment.fileName }}</strong>
+                  <span style="opacity:0.85;font-size:9.5px;">({{ formatFileSize(msg.attachment.fileSizeBytes) }} • {{ msg.attachment.storageProvider }})</span>
+                </span>
+                @if (msg.attachment.id) {
+                  <button type="button"
+                          (click)="openOrDownloadAttachment(msg.attachment)"
+                          style="background:rgba(255,255,255,0.22);border:1px solid rgba(255,255,255,0.4);color:#fff;border-radius:6px;padding:2px 7px;font-size:9.5px;font-weight:700;cursor:pointer;flex-shrink:0;">
+                    ⬇ Open
+                  </button>
+                }
+              </div>
+            }
             <div [innerHTML]="formatMarkdown(msg.text)"></div>
 
             @if (msg.tools && msg.tools.length > 0) {
@@ -1318,7 +1358,379 @@
                     </div>
                   }
 
-                  <div style="display:flex;flex-wrap:wrap;gap:6px;padding-top:4px;">
+                  <!-- Deep Full-System 360° Intelligence Cards -->
+
+                  @if (card.cardType === 'ProductDeepProfile' && card.payload?.found) {
+                    <div style="display:flex;flex-direction:column;gap:8px;font-size:11px;">
+                      @if (card.payload.barcodes?.length) {
+                        <div style="display:flex;flex-wrap:wrap;gap:4px;align-items:center;">
+                          <span style="font-size:9.5px;font-weight:700;color:var(--text3);text-transform:uppercase;">Barcodes:</span>
+                          @for (bc of card.payload.barcodes; track bc) {
+                            <span class="mono" style="font-size:10px;padding:2px 6px;border-radius:5px;background:var(--surface2);border:1px solid var(--border);font-weight:700;">{{ bc }}</span>
+                          }
+                        </div>
+                      }
+
+                      @if (card.payload.storeBreakdowns?.length) {
+                        <div style="border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface2);">
+                          <table style="width:100%;border-collapse:collapse;font-size:10.5px;text-align:left;">
+                            <thead>
+                              <tr style="border-bottom:1px solid var(--border);color:var(--text3);font-size:9px;text-transform:uppercase;">
+                                <th style="padding:5px 7px;">Store</th>
+                                <th style="padding:5px 7px;">Stock Left</th>
+                                <th style="padding:5px 7px;">Sell Price</th>
+                                <th style="padding:5px 7px;">Status</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              @for (sb of card.payload.storeBreakdowns; track sb.storeId) {
+                                <tr style="border-bottom:1px solid var(--border);">
+                                  <td style="padding:5px 7px;font-weight:700;">{{ sb.storeName }}</td>
+                                  <td class="mono" style="padding:5px 7px;font-weight:700;">{{ sb.quantityAvailable | number }}</td>
+                                  <td class="mono" style="padding:5px 7px;">
+                                    ₦{{ sb.sellingPrice | number:'1.2-2' }}
+                                    @if (sb.hasStorePriceOverride) {
+                                      <span style="font-size:8.5px;color:var(--accent);display:block;">{{ sb.priceSource }}</span>
+                                    }
+                                  </td>
+                                  <td style="padding:5px 7px;font-weight:700;"
+                                      [style.color]="sb.stockStatus === 'In Stock' ? '#10b981' : (sb.stockStatus === 'Low Stock' ? '#d97706' : '#ef4444')">
+                                    {{ sb.stockStatus }}
+                                  </td>
+                                </tr>
+                              }
+                            </tbody>
+                          </table>
+                        </div>
+                      }
+
+                      @if (card.payload.batches?.length) {
+                        <div style="border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface2);">
+                          <div style="padding:4px 8px;font-size:9.5px;font-weight:800;color:var(--text3);text-transform:uppercase;border-bottom:1px solid var(--border);">
+                            Batches &amp; Expiry Dates
+                          </div>
+                          <table style="width:100%;border-collapse:collapse;font-size:10px;text-align:left;">
+                            <tbody>
+                              @for (b of card.payload.batches.slice(0, 6); track b.batchNumber) {
+                                <tr style="border-bottom:1px solid var(--border);">
+                                  <td class="mono" style="padding:4px 7px;font-weight:700;">{{ b.batchNumber }}</td>
+                                  <td style="padding:4px 7px;">{{ b.storeName }} ({{ b.quantityAvailable | number }})</td>
+                                  <td style="padding:4px 7px;">{{ b.expiryDate ? (b.expiryDate | date:'MMM d, y') : 'No expiry' }}</td>
+                                  <td style="padding:4px 7px;font-weight:700;"
+                                      [style.color]="b.expiryStatus === 'Expired' ? '#ef4444' : (b.expiryStatus === 'Expiring Soon' ? '#d97706' : '#10b981')">
+                                    {{ b.expiryStatus }}
+                                  </td>
+                                </tr>
+                              }
+                            </tbody>
+                          </table>
+                        </div>
+                      }
+
+                      @if (card.payload.deliveryHistory?.length) {
+                        <div style="border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface2);">
+                          <div style="padding:4px 8px;font-size:9.5px;font-weight:800;color:var(--text3);text-transform:uppercase;border-bottom:1px solid var(--border);">
+                            Delivery Origin Trail
+                          </div>
+                          <table style="width:100%;border-collapse:collapse;font-size:10px;text-align:left;">
+                            <tbody>
+                              @for (d of card.payload.deliveryHistory.slice(0, 5); track d.orderNumber) {
+                                <tr style="border-bottom:1px solid var(--border);">
+                                  <td class="mono" style="padding:4px 7px;font-weight:700;">{{ d.orderNumber }}</td>
+                                  <td style="padding:4px 7px;">{{ d.deliveredFrom }} → {{ d.deliveredTo }}</td>
+                                  <td class="mono" style="padding:4px 7px;">{{ (d.quantityReceived ?? d.quantityOrdered) | number }}</td>
+                                  <td style="padding:4px 7px;">{{ d.driverName || d.status }}</td>
+                                </tr>
+                              }
+                            </tbody>
+                          </table>
+                        </div>
+                      }
+                    </div>
+                  }
+
+                  @if (card.cardType === 'CustomerDeepProfile' && card.payload?.found) {
+                    <div style="display:flex;flex-direction:column;gap:7px;font-size:11px;">
+                      <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                        <span style="padding:3px 7px;border-radius:6px;background:var(--surface2);border:1px solid var(--border);">📱 {{ card.payload.phone || 'No phone' }}</span>
+                        <span style="padding:3px 7px;border-radius:6px;background:var(--surface2);border:1px solid var(--border);">✉️ {{ card.payload.email || 'No email' }}</span>
+                        <span class="mono" style="padding:3px 7px;border-radius:6px;background:var(--surface2);border:1px solid var(--border);">⭐ {{ card.payload.pointsBalance | number }} pts</span>
+                      </div>
+                      @if (card.payload.linkedGiftCards?.length) {
+                        <div style="border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface2);">
+                          <div style="padding:4px 8px;font-size:9.5px;font-weight:800;color:var(--text3);text-transform:uppercase;border-bottom:1px solid var(--border);">Linked Gift Cards</div>
+                          @for (gc of card.payload.linkedGiftCards; track gc.cardNumber) {
+                            <div style="padding:5px 8px;display:flex;justify-content:space-between;border-bottom:1px solid var(--border);font-size:10.5px;">
+                              <span class="mono" style="font-weight:700;">{{ gc.cardNumber }}</span>
+                              <span class="mono" style="font-weight:700;color:#10b981;">₦{{ gc.balance | number:'1.2-2' }}</span>
+                            </div>
+                          }
+                        </div>
+                      }
+                      @if (card.payload.recentPurchases?.length) {
+                        <div style="border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface2);">
+                          <div style="padding:4px 8px;font-size:9.5px;font-weight:800;color:var(--text3);text-transform:uppercase;border-bottom:1px solid var(--border);">Recent Purchases</div>
+                          @for (rp of card.payload.recentPurchases.slice(0, 5); track rp.receiptNumber) {
+                            <div style="padding:5px 8px;display:flex;justify-content:space-between;gap:6px;border-bottom:1px solid var(--border);font-size:10.5px;">
+                              <span><strong>{{ rp.receiptNumber }}</strong> • {{ rp.storeName }} ({{ rp.cashierName }})</span>
+                              <span class="mono" style="font-weight:700;">₦{{ rp.grandTotal | number:'1.2-2' }}</span>
+                            </div>
+                          }
+                        </div>
+                      }
+                    </div>
+                  }
+
+                  @if (card.cardType === 'CategoryDeepList' && card.payload?.categories?.length) {
+                    <div style="border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface2);">
+                      <table style="width:100%;border-collapse:collapse;font-size:10.5px;text-align:left;">
+                        <thead>
+                          <tr style="border-bottom:1px solid var(--border);color:var(--text3);font-size:9px;text-transform:uppercase;">
+                            <th style="padding:5px 7px;">Category</th>
+                            <th style="padding:5px 7px;">Products</th>
+                            <th style="padding:5px 7px;">Stock</th>
+                            <th style="padding:5px 7px;">Value</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (cat of card.payload.categories.slice(0, 12); track cat.categoryId) {
+                            <tr style="border-bottom:1px solid var(--border);">
+                              <td style="padding:5px 7px;font-weight:700;">{{ cat.name }}</td>
+                              <td class="mono" style="padding:5px 7px;">{{ cat.productCount }}</td>
+                              <td class="mono" style="padding:5px 7px;">{{ cat.totalStockUnits | number }}</td>
+                              <td class="mono" style="padding:5px 7px;">₦{{ cat.totalRetailValuation | number:'1.2-2' }}</td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  }
+
+                  @if (card.cardType === 'StaffPerformanceLeaderboard' && card.payload?.staff?.length) {
+                    <div style="border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface2);">
+                      <table style="width:100%;border-collapse:collapse;font-size:10.5px;text-align:left;">
+                        <thead>
+                          <tr style="border-bottom:1px solid var(--border);color:var(--text3);font-size:9px;text-transform:uppercase;">
+                            <th style="padding:5px 7px;">#</th>
+                            <th style="padding:5px 7px;">Staff</th>
+                            <th style="padding:5px 7px;">Sales</th>
+                            <th style="padding:5px 7px;">Revenue</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (st of card.payload.staff.slice(0, 10); track st.staffId) {
+                            <tr style="border-bottom:1px solid var(--border);">
+                              <td style="padding:5px 7px;font-weight:800;">{{ st.rank === 1 && st.totalRevenue > 0 ? '🏆' : '#' + st.rank }}</td>
+                              <td style="padding:5px 7px;"><strong>{{ st.fullName }}</strong><span style="display:block;font-size:9px;color:var(--text3);">{{ st.roleName }} • {{ st.storeName }}</span></td>
+                              <td class="mono" style="padding:5px 7px;">{{ st.completedTransactions }}</td>
+                              <td class="mono" style="padding:5px 7px;font-weight:700;color:#10b981;">₦{{ st.totalRevenue | number:'1.2-2' }}</td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  }
+
+                  @if (card.cardType === 'TerminalPerformanceLeaderboard' && card.payload?.terminals?.length) {
+                    <div style="border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface2);">
+                      <table style="width:100%;border-collapse:collapse;font-size:10.5px;text-align:left;">
+                        <thead>
+                          <tr style="border-bottom:1px solid var(--border);color:var(--text3);font-size:9px;text-transform:uppercase;">
+                            <th style="padding:5px 7px;">Terminal</th>
+                            <th style="padding:5px 7px;">Store</th>
+                            <th style="padding:5px 7px;">Status</th>
+                            <th style="padding:5px 7px;">Revenue</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (tm of card.payload.terminals.slice(0, 10); track tm.terminalId) {
+                            <tr style="border-bottom:1px solid var(--border);">
+                              <td style="padding:5px 7px;font-weight:700;">{{ tm.rank === 1 && tm.totalRevenue > 0 ? '🏆 ' : '' }}{{ tm.label }}</td>
+                              <td style="padding:5px 7px;">{{ tm.storeName }}</td>
+                              <td style="padding:5px 7px;font-weight:700;" [style.color]="tm.status === 'Online' ? '#10b981' : 'var(--text3)'">{{ tm.status }}</td>
+                              <td class="mono" style="padding:5px 7px;font-weight:700;">₦{{ tm.totalRevenue | number:'1.2-2' }}</td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  }
+
+                  @if (card.cardType === 'TillSessionDeepList' && card.payload?.sessions?.length) {
+                    <div style="border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface2);">
+                      <table style="width:100%;border-collapse:collapse;font-size:10.5px;text-align:left;">
+                        <thead>
+                          <tr style="border-bottom:1px solid var(--border);color:var(--text3);font-size:9px;text-transform:uppercase;">
+                            <th style="padding:5px 7px;">Terminal / Staff</th>
+                            <th style="padding:5px 7px;">Sales</th>
+                            <th style="padding:5px 7px;">Variance</th>
+                            <th style="padding:5px 7px;">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (ts of card.payload.sessions.slice(0, 10); track ts.sessionId) {
+                            <tr style="border-bottom:1px solid var(--border);">
+                              <td style="padding:5px 7px;"><strong>{{ ts.terminalLabel }}</strong><span style="display:block;font-size:9px;color:var(--text3);">{{ ts.cashierName }} • {{ ts.storeName }}</span></td>
+                              <td class="mono" style="padding:5px 7px;">₦{{ ts.salesTotal | number:'1.2-2' }}</td>
+                              <td class="mono" style="padding:5px 7px;font-weight:700;" [style.color]="ts.variance && ts.variance !== 0 ? '#ef4444' : '#10b981'">{{ ts.variance != null ? ('₦' + (ts.variance | number:'1.2-2')) : '—' }}</td>
+                              <td style="padding:5px 7px;font-weight:700;">{{ ts.status }}</td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  }
+
+                  @if (card.cardType === 'PurchaseCardForensics' && card.payload?.records?.length) {
+                    <div style="border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface2);">
+                      <table style="width:100%;border-collapse:collapse;font-size:10px;text-align:left;">
+                        <thead>
+                          <tr style="border-bottom:1px solid var(--border);color:var(--text3);font-size:8.5px;text-transform:uppercase;">
+                            <th style="padding:5px 6px;">Ref / Staff</th>
+                            <th style="padding:5px 6px;">Buyer</th>
+                            <th style="padding:5px 6px;">Payment / Card</th>
+                            <th style="padding:5px 6px;">Amount</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (rec of card.payload.records.slice(0, 10); track $index) {
+                            <tr style="border-bottom:1px solid var(--border);">
+                              <td style="padding:5px 6px;"><strong class="mono">{{ rec.referenceNumber }}</strong><span style="display:block;font-size:9px;color:var(--text3);">{{ rec.staffName }}</span></td>
+                              <td style="padding:5px 6px;">
+                                <span style="font-weight:700;">{{ rec.buyerName }}</span>
+                                <span style="display:block;font-size:8.5px;font-weight:700;"
+                                      [style.color]="rec.buyerType.startsWith('Registered') ? '#10b981' : '#d97706'">
+                                  {{ rec.buyerType }}
+                                </span>
+                              </td>
+                              <td style="padding:5px 6px;">{{ rec.paymentDetails?.[0] || '—' }}</td>
+                              <td class="mono" style="padding:5px 6px;font-weight:700;">₦{{ rec.amount | number:'1.2-2' }}</td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  }
+
+                  @if (card.cardType === 'AuditLogDeepList' && card.payload?.entries?.length) {
+                    <div style="border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface2);">
+                      <table style="width:100%;border-collapse:collapse;font-size:10px;text-align:left;">
+                        <thead>
+                          <tr style="border-bottom:1px solid var(--border);color:var(--text3);font-size:8.5px;text-transform:uppercase;">
+                            <th style="padding:5px 6px;">Action / Entity</th>
+                            <th style="padding:5px 6px;">Who</th>
+                            <th style="padding:5px 6px;">Changes</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (al of card.payload.entries.slice(0, 10); track al.id) {
+                            <tr style="border-bottom:1px solid var(--border);">
+                              <td style="padding:5px 6px;"><strong>{{ al.action }}</strong> {{ al.entityType }}</td>
+                              <td style="padding:5px 6px;">{{ al.actorName }}<span style="display:block;font-size:8.5px;color:var(--text3);">{{ al.createdAt | date:'MMM d, HH:mm' }}</span></td>
+                              <td style="padding:5px 6px;color:var(--text2);">{{ al.changesSummary || al.requestPath || '—' }}</td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  }
+
+                  @if (card.cardType === 'ExpiringBatchesReport' && (card.payload?.batches?.length || card.payload?.recentDeliveries?.length)) {
+                    <div style="border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface2);">
+                      <table style="width:100%;border-collapse:collapse;font-size:10px;text-align:left;">
+                        <thead>
+                          <tr style="border-bottom:1px solid var(--border);color:var(--text3);font-size:8.5px;text-transform:uppercase;">
+                            <th style="padding:5px 6px;">Product / Batch</th>
+                            <th style="padding:5px 6px;">Store</th>
+                            <th style="padding:5px 6px;">Expiry</th>
+                            <th style="padding:5px 6px;">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (eb of (card.payload.batches || []).slice(0, 8); track eb.batchNumber) {
+                            <tr style="border-bottom:1px solid var(--border);">
+                              <td style="padding:5px 6px;"><strong>{{ eb.productName }}</strong><span class="mono" style="display:block;font-size:8.5px;color:var(--text3);">{{ eb.batchNumber }} ({{ eb.quantityAvailable }})</span></td>
+                              <td style="padding:5px 6px;">{{ eb.storeName }}</td>
+                              <td style="padding:5px 6px;">{{ eb.expiryDate ? (eb.expiryDate | date:'MMM d, y') : '—' }}</td>
+                              <td style="padding:5px 6px;font-weight:700;" [style.color]="eb.status === 'Expired' ? '#ef4444' : (eb.status === 'Expiring Soon' ? '#d97706' : '#10b981')">{{ eb.status }}</td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  }
+
+                  <!-- Proactive Morning Briefing Card (#2) -->
+                  @if (card.cardType === 'DailyBriefingCard' && card.payload) {
+                    <div style="display:flex;flex-direction:column;gap:6px;">
+                      @if (!card.payload.alerts?.length) {
+                        <div style="padding:8px 10px;border-radius:8px;background:rgba(16,185,129,0.12);color:#10b981;font-size:11px;font-weight:700;">
+                          ✅ Everything looks healthy — no urgent stock, expiry, delivery, or cash variance alerts!
+                        </div>
+                      } @else {
+                        @for (al of card.payload.alerts; track al.title) {
+                          <div style="padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--surface2);display:flex;flex-direction:column;gap:4px;">
+                            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                              <span style="font-size:11px;font-weight:800;"
+                                    [style.color]="al.severity === 'Critical' ? '#ef4444' : (al.severity === 'Warning' ? '#d97706' : 'var(--accent)')">
+                                {{ al.severity === 'Critical' ? '🔴' : (al.severity === 'Warning' ? '🟠' : '🔵') }} {{ al.title }}
+                              </span>
+                              <button type="button"
+                                      (click)="usePreset(al.suggestedPrompt)"
+                                      style="font-size:9.5px;font-weight:700;padding:2px 7px;border-radius:6px;border:1px solid var(--accent);background:rgba(79,70,229,0.1);color:var(--accent);cursor:pointer;white-space:nowrap;">
+                                Inspect →
+                              </button>
+                            </div>
+                            <span style="font-size:10.5px;color:var(--text2);">{{ al.detail }}</span>
+                          </div>
+                        }
+                      }
+                    </div>
+                  }
+
+                  <!-- Gemini Vision Invoice / Waybill Scan Draft Card (#1) -->
+                  @if (card.cardType === 'InvoiceScanDraft' && card.payload?.lines?.length) {
+                    <div style="border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface2);">
+                      <table style="width:100%;border-collapse:collapse;font-size:10px;text-align:left;">
+                        <thead>
+                          <tr style="border-bottom:1px solid var(--border);color:var(--text3);font-size:8.5px;text-transform:uppercase;">
+                            <th style="padding:5px 6px;">Item / SKU</th>
+                            <th style="padding:5px 6px;">Qty</th>
+                            <th style="padding:5px 6px;">Cost / Exp</th>
+                            <th style="padding:5px 6px;">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (ln of card.payload.lines; track $index) {
+                            <tr style="border-bottom:1px solid var(--border);">
+                              <td style="padding:5px 6px;">
+                                <strong>{{ ln.matchedProductName || ln.extractedName }}</strong>
+                                <span class="mono" style="display:block;font-size:8.5px;color:var(--text3);">{{ ln.matchedSku || 'New Product' }}</span>
+                              </td>
+                              <td class="mono" style="padding:5px 6px;font-weight:700;">{{ ln.quantity }}</td>
+                              <td style="padding:5px 6px;">
+                                {{ ln.unitCost != null ? ('₦' + (ln.unitCost | number:'1.0-2')) : '—' }}
+                                @if (ln.expiryDate) {
+                                  <span style="display:block;font-size:8.5px;color:var(--text3);">Exp: {{ ln.expiryDate }}</span>
+                                }
+                              </td>
+                              <td style="padding:5px 6px;">
+                                <button type="button"
+                                        (click)="confirmInvoiceLineAction(ln)"
+                                        [disabled]="isProcessing() || ln._confirmed"
+                                        style="font-size:9.5px;font-weight:700;padding:3px 7px;border-radius:6px;border:none;cursor:pointer;color:#fff;"
+                                        [style.background]="ln._confirmed ? '#10b981' : (ln.existsInCatalog ? 'var(--accent)' : '#d97706')">
+                                  {{ ln._confirmed ? '✓ Saved' : (ln.existsInCatalog ? '+ Receive' : '+ Create') }}
+                                </button>
+                              </td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  }
+
+                  <div style="display:flex;flex-wrap:wrap;gap:6px;padding-top:4px;align-items:center;">
                     @if (card.cardType === 'GiftCardBatchPrint') {
                       <button type="button"
                               (click)="executeActionCard(card, 'A4Grid')"
@@ -1351,13 +1763,30 @@
                         ✓ {{ card.primaryActionLabel }}
                       </button>
                     }
+
+                    @if (canExportCard(card)) {
+                      <button type="button"
+                              (click)="exportCardToCsv(card)"
+                              class="btn btn-secondary"
+                              style="font-size:10.5px;padding:5px 9px;border-radius:8px;font-weight:700;"
+                              title="Download table as CSV / Excel">
+                        📥 CSV
+                      </button>
+                      <button type="button"
+                              (click)="printCardReport(card)"
+                              class="btn btn-secondary"
+                              style="font-size:10.5px;padding:5px 9px;border-radius:8px;font-weight:700;"
+                              title="Open printable PDF report">
+                        🖨️ Print
+                      </button>
+                    }
                   </div>
                 </div>
               }
             </div>
           }
 
-          <div style="display:flex;align-items:center;gap:8px;padding:0 4px;">
+          <div style="display:flex;align-items:center;gap:6px;padding:0 4px;flex-wrap:wrap;">
             <span style="font-size:9.5px;color:var(--text3);">
               {{ msg.timestamp }} {{ msg.provider ? '• ' + msg.provider : '' }}
             </span>
@@ -1371,21 +1800,79 @@
                 {{ speakingMessageIndex() === $index ? '⏹ Stop' : '🔊 Listen' }}
               </button>
             }
+            @if (msg.role === 'assistant' && $index > 0) {
+              <button type="button"
+                      (click)="rateMessage(msg, $index, 1)"
+                      style="background:none;border:1px solid var(--border);border-radius:6px;padding:1px 5px;font-size:10px;cursor:pointer;"
+                      [style.background]="msg.feedbackRating === 1 ? 'rgba(16,185,129,0.16)' : 'transparent'"
+                      [style.borderColor]="msg.feedbackRating === 1 ? '#10b981' : 'var(--border)'"
+                      title="Helpful response">
+                👍
+              </button>
+              <button type="button"
+                      (click)="rateMessage(msg, $index, -1)"
+                      style="background:none;border:1px solid var(--border);border-radius:6px;padding:1px 5px;font-size:10px;cursor:pointer;"
+                      [style.background]="msg.feedbackRating === -1 ? 'rgba(239,68,68,0.16)' : 'transparent'"
+                      [style.borderColor]="msg.feedbackRating === -1 ? '#ef4444' : 'var(--border)'"
+                      title="Needs improvement">
+                👎
+              </button>
+            }
           </div>
         </div>
       }
 
       @if (isProcessing()) {
-        <div style="padding:12px;border-radius:12px;background:var(--surface2);border:1px solid var(--border);font-size:12px;color:var(--text3);display:flex;align-items:center;gap:8px;">
-          <span class="animate-spin" style="display:inline-block;width:14px;height:14px;border:2px solid var(--border);border-top-color:var(--accent);border-radius:50%;"></span>
-          <span>RetailOS AI Agent is querying live data &amp; ML.NET models...</span>
+        <div style="padding:12px;border-radius:12px;background:var(--surface2);border:1px solid var(--border);font-size:12px;color:var(--text);display:flex;flex-direction:column;gap:7px;">
+          <div style="display:flex;align-items:center;gap:8px;color:var(--text3);font-size:11.5px;font-weight:600;">
+            <span class="animate-spin" style="display:inline-block;width:14px;height:14px;border:2px solid var(--border);border-top-color:var(--accent);border-radius:50%;flex-shrink:0;"></span>
+            <span>{{ liveProgressStep() || 'RetailOS AI Agent is querying live data & ML.NET models...' }}</span>
+          </div>
+          @if (streamingAssistantText()) {
+            <div style="font-size:12.5px;line-height:1.55;color:var(--text);padding-top:4px;border-top:1px dashed var(--border);"
+                 [innerHTML]="formatMarkdown(streamingAssistantText())"></div>
+          }
         </div>
       }
     </div>
 
-    <!-- Bottom Voice + Prompt Input Bar -->
+    <!-- Attached Multi-Format File Preview Bar (Image / PDF / CSV / DOCX / TXT → Cloudinary) -->
+    @if (attachedImageBase64()) {
+      <div style="padding:7px 14px;border-top:1px solid var(--border);background:var(--surface);display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+          @if (isAttachedFileImage()) {
+            <img [src]="attachedImageBase64()" alt="Preview" style="width:36px;height:36px;object-fit:cover;border-radius:6px;border:1px solid var(--border);" />
+          } @else {
+            <div style="width:36px;height:36px;border-radius:6px;background:rgba(79,70,229,0.12);border:1px solid rgba(79,70,229,0.3);display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0;">
+              {{ getFileTypeIcon(attachedImageName(), attachedImageMime()) }}
+            </div>
+          }
+          <div style="min-width:0;">
+            <div style="font-size:11px;font-weight:700;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+              {{ attachedImageName() || 'Uploaded File' }}
+            </div>
+            <div style="font-size:9.5px;color:var(--accent);font-weight:600;">
+              {{ formatFileSize(attachedFileSize()) }} • Ready to analyze &amp; save to Cloudinary
+            </div>
+          </div>
+        </div>
+        <button type="button" (click)="clearAttachedImage()"
+                style="background:none;border:none;color:var(--text3);cursor:pointer;font-size:13px;padding:2px 6px;" title="Remove attachment">✕</button>
+      </div>
+    }
+
+    <!-- Bottom Multi-Format Upload + Voice + Hands-Free + Prompt Input Bar -->
     <form (ngSubmit)="sendPrompt()"
-          style="padding:10px 14px;border-top:1px solid var(--border);background:var(--surface2);display:flex;align-items:center;gap:7px;">
+          style="padding:10px 14px;border-top:1px solid var(--border);background:var(--surface2);display:flex;align-items:center;gap:6px;">
+      <input #aiImageInput type="file" accept=".jpg,.jpeg,.png,.webp,.pdf,.csv,.docx,.txt,image/*,application/pdf,text/csv" (change)="onImageFileSelected($event)" style="display:none;" />
+      <button type="button"
+              (click)="aiImageInput.click()"
+              class="btn btn-secondary"
+              [style.borderColor]="attachedImageBase64() ? 'var(--accent)' : 'var(--border)'"
+              style="height:36px;min-width:34px;padding:0 8px;border-radius:10px;font-size:13px;display:flex;align-items:center;justify-content:center;"
+              title="Attach Photo, PDF, CSV, DOCX, or TXT (stored securely in Cloudinary)">
+        📎
+      </button>
       @if (isVoiceSupported) {
         <button type="button"
                 (click)="toggleVoiceInput()"
@@ -1393,25 +1880,36 @@
                 [style.background]="isListening() ? 'rgba(239,68,68,0.18)' : 'var(--surface)'"
                 [style.borderColor]="isListening() ? '#ef4444' : 'var(--border)'"
                 [style.color]="isListening() ? '#ef4444' : 'var(--text)'"
-                style="height:36px;min-width:36px;padding:0 10px;border-radius:10px;font-size:13px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:4px;"
+                style="height:36px;min-width:34px;padding:0 8px;border-radius:10px;font-size:13px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:4px;"
                 [title]="isListening() ? 'Stop voice capture' : 'Speak your command (Voice-to-Text)'">
           <span>{{ isListening() ? '🔴' : '🎤' }}</span>
           @if (isListening()) {
-            <span style="font-size:10.5px;">Listening...</span>
+            <span style="font-size:10px;">Listening...</span>
           }
+        </button>
+        <button type="button"
+                (click)="toggleHandsFreeVoiceMode()"
+                class="btn btn-secondary"
+                [style.background]="handsFreeVoiceMode() ? 'rgba(79,70,229,0.16)' : 'var(--surface)'"
+                [style.borderColor]="handsFreeVoiceMode() ? 'var(--accent)' : 'var(--border)'"
+                [style.color]="handsFreeVoiceMode() ? 'var(--accent)' : 'var(--text3)'"
+                style="height:36px;min-width:32px;padding:0 7px;border-radius:10px;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center;"
+                [title]="handsFreeVoiceMode() ? 'Hands-Free Mode ON (Auto-sends voice & reads replies aloud)' : 'Turn ON Hands-Free Mode (Auto-send voice + read replies aloud)'">
+          ⚡🎙️
         </button>
       }
       <input type="text"
              [ngModel]="promptInput()"
              (ngModelChange)="promptInput.set($event)"
+             (paste)="onPromptPaste($event)"
              name="agentPrompt"
              class="inp"
-             [placeholder]="isListening() ? 'Speak now — your words will appear here...' : 'Ask Retail Agent or tap 🎤 to speak...'"
+             [placeholder]="isListening() ? 'Speak now...' : (attachedImageBase64() ? 'Add note or tap Send to scan invoice...' : 'Ask Retail Agent, paste photo, or tap 🎤...')"
              style="flex:1;height:36px;font-size:12px;border-radius:10px;background:var(--surface);" />
       <button type="submit"
-              [disabled]="isProcessing() || !promptInput().trim()"
+              [disabled]="isProcessing() || (!promptInput().trim() && !attachedImageBase64())"
               class="btn btn-primary"
-              style="height:36px;padding:0 15px;border-radius:10px;font-size:12px;font-weight:700;">
+              style="height:36px;padding:0 14px;border-radius:10px;font-size:12px;font-weight:700;">
         Send
       </button>
     </form>

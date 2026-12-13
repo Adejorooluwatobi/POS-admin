@@ -6,13 +6,27 @@ import { AiService } from '../../services/ai.service';
 import { AuthService } from '../../services/auth.service';
 import { ContextService } from '../../services/context.service';
 
+export interface AiAttachmentSummary {
+  id: string;
+  fileName: string;
+  contentType: string;
+  fileSizeBytes: number;
+  storageProvider: string;
+  downloadUrl: string;
+  previewUrl?: string | null;
+}
+
 export interface AiChatMessage {
+  id?: string;
   role: 'user' | 'assistant';
   text: string;
   provider?: string;
   tools?: string[];
   actionCards?: any[];
   timestamp: string;
+  feedbackRating?: 1 | -1 | null;
+  imagePreviewUrl?: string;
+  attachment?: AiAttachmentSummary | null;
 }
 
 export interface AiChatSession {
@@ -76,13 +90,27 @@ export class AiCopilotDrawerComponent implements OnInit, OnDestroy {
   public quotaAlertBanner = signal<string | null>(null);
   public isAllCloudExhausted = signal<boolean>(false);
 
-  // ── Voice Input (Speech-to-Text) & Voice Output (Read Aloud TTS) ──
+  // ── Voice Input (Speech-to-Text), Hands-Free Mode & Voice Output (TTS) ──
   public isVoiceSupported = typeof window !== 'undefined' && Boolean((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
   public isTtsSupported = typeof window !== 'undefined' && 'speechSynthesis' in window;
   public isListening = signal<boolean>(false);
   public autoReadReplies = signal<boolean>(false);
+  public handsFreeVoiceMode = signal<boolean>(false);
   public speakingMessageIndex = signal<number | null>(null);
   private speechRecognition: any = null;
+
+  // ── Multi-Format File Attachment (Images, PDF, CSV, DOCX, TXT → Cloudinary) ──
+  public attachedImageBase64 = signal<string | null>(null);
+  public attachedImageMime = signal<string | null>(null);
+  public attachedImageName = signal<string | null>(null);
+  public attachedFileSize = signal<number>(0);
+  public isAttachedFileImage = signal<boolean>(false);
+
+  // ── Proactive Daily Briefing & Live SSE Progress Streaming ──
+  public dailyBriefing = signal<any>(null);
+  public isLoadingBriefing = signal<boolean>(false);
+  public liveProgressStep = signal<string | null>(null);
+  public streamingAssistantText = signal<string>('');
 
   // Inline Interactive Product Creation Form Model (used inside ProductCreationWizard card)
   public inlineProductForm = {
@@ -240,6 +268,7 @@ export class AiCopilotDrawerComponent implements OnInit, OnDestroy {
             this.startNewChat();
           }
           this.aiService.getStatus().then(st => this.syncQuotaStateFromStatus(st)).catch(() => {});
+          this.loadDailyBriefingSilently();
         });
       }
     }, { allowSignalWrites: true });
@@ -280,6 +309,11 @@ export class AiCopilotDrawerComponent implements OnInit, OnDestroy {
       }
       const savedAutoRead = localStorage.getItem('retailos_ai_autoread');
       if (savedAutoRead === 'true') this.autoReadReplies.set(true);
+      const savedHandsFree = localStorage.getItem('retailos_ai_handsfree');
+      if (savedHandsFree === 'true') {
+        this.handsFreeVoiceMode.set(true);
+        this.autoReadReplies.set(true);
+      }
 
       const raw = localStorage.getItem(this.getWindowPrefsKey());
       if (raw) {
@@ -511,12 +545,16 @@ export class AiCopilotDrawerComponent implements OnInit, OnDestroy {
       try {
         const detail = await this.aiService.getChatSessionDetail(session.id);
         const mapped: AiChatMessage[] = (detail?.messages || []).map((m: any) => ({
+          id: m.id,
           role: m.role === 'user' ? 'user' : 'assistant',
           text: m.text || '',
           provider: m.provider || undefined,
           tools: Array.isArray(m.tools) ? m.tools : [],
           actionCards: Array.isArray(m.actionCards) ? m.actionCards : [],
-          timestamp: this.formatMessageTime(m.createdAt)
+          timestamp: this.formatMessageTime(m.createdAt),
+          feedbackRating: m.feedbackRating === 1 ? 1 : (m.feedbackRating === -1 ? -1 : null),
+          imagePreviewUrl: m.attachment?.previewUrl || undefined,
+          attachment: m.attachment || null
         }));
         this.messages.set(mapped.length > 0 ? mapped : [
           {
@@ -693,6 +731,9 @@ export class AiCopilotDrawerComponent implements OnInit, OnDestroy {
       rec.onend = () => {
         this.isListening.set(false);
         this.speechRecognition = null;
+        if (this.handsFreeVoiceMode() && this.promptInput().trim().length > 1) {
+          this.sendPrompt();
+        }
       };
 
       this.speechRecognition = rec;
@@ -709,6 +750,337 @@ export class AiCopilotDrawerComponent implements OnInit, OnDestroy {
       this.speechRecognition = null;
     }
     this.isListening.set(false);
+  }
+
+  public toggleHandsFreeVoiceMode() {
+    this.handsFreeVoiceMode.update(v => !v);
+    if (this.handsFreeVoiceMode()) {
+      this.autoReadReplies.set(true);
+      this.actionFeedback.set('🎙️ Hands-Free Voice ON — speak and it will auto-send & read replies aloud!');
+    } else {
+      this.actionFeedback.set('Hands-Free auto-send turned off.');
+    }
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('retailos_ai_handsfree', String(this.handsFreeVoiceMode()));
+        localStorage.setItem('retailos_ai_autoread', String(this.autoReadReplies()));
+      } catch {}
+    }
+  }
+
+  // ── Multi-Format File Attachment (Images, PDF, CSV, DOCX, TXT → Cloudinary) ──
+
+  public onImageFileSelected(event: Event) {
+    const input = event.target as HTMLInputElement;
+    const file = input?.files?.[0];
+    if (!file) return;
+    this.readAndAttachFile(file);
+    input.value = '';
+  }
+
+  public onPromptPaste(event: ClipboardEvent) {
+    const items = event.clipboardData?.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].kind === 'file') {
+        const file = items[i].getAsFile();
+        if (file) {
+          this.readAndAttachFile(file);
+          event.preventDefault();
+          break;
+        }
+      }
+    }
+  }
+
+  public onDragOver(event: DragEvent) {
+    event.preventDefault();
+  }
+
+  public onDropFile(event: DragEvent) {
+    event.preventDefault();
+    const file = event.dataTransfer?.files?.[0];
+    if (file) {
+      this.readAndAttachFile(file);
+    }
+  }
+
+  private readAndAttachFile(file: File) {
+    const ext = (file.name || '').split('.').pop()?.toLowerCase() || '';
+    const allowedExts = new Set(['jpg', 'jpeg', 'png', 'webp', 'pdf', 'csv', 'docx', 'txt']);
+    const isImg = file.type.startsWith('image/') || ['jpg', 'jpeg', 'png', 'webp'].includes(ext);
+
+    if (!isImg && !allowedExts.has(ext)) {
+      this.actionFeedback.set('Supported files: Images (JPG, PNG, WEBP), PDF, CSV, DOCX, and TXT.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      this.actionFeedback.set('File must be under 5 MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) return;
+      const resolvedMime = file.type || (
+        ext === 'pdf' ? 'application/pdf'
+          : (ext === 'csv' ? 'text/csv'
+              : (ext === 'docx' ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+                  : (ext === 'txt' ? 'text/plain' : 'image/jpeg')))
+      );
+      this.attachedImageBase64.set(dataUrl);
+      this.attachedImageMime.set(resolvedMime);
+      this.attachedImageName.set(file.name || 'uploaded-file');
+      this.attachedFileSize.set(file.size);
+      this.isAttachedFileImage.set(isImg);
+      this.actionFeedback.set(`📎 Attached "${file.name}" (${this.formatFileSize(file.size)}) — tap Send to analyze & save to Cloudinary.`);
+    };
+    reader.readAsDataURL(file);
+  }
+
+  public clearAttachedImage() {
+    this.attachedImageBase64.set(null);
+    this.attachedImageMime.set(null);
+    this.attachedImageName.set(null);
+    this.attachedFileSize.set(0);
+    this.isAttachedFileImage.set(false);
+  }
+
+  public formatFileSize(bytes: number | null | undefined): string {
+    const b = Number(bytes || 0);
+    if (b < 1024) return `${b} B`;
+    if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+    return `${(b / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
+  public getFileTypeIcon(fileName?: string | null, contentType?: string | null): string {
+    const name = (fileName || '').toLowerCase();
+    const mime = (contentType || '').toLowerCase();
+    if (mime.startsWith('image/') || /\.(jpg|jpeg|png|webp)$/.test(name)) return '🖼️';
+    if (mime.includes('pdf') || name.endsWith('.pdf')) return '📄';
+    if (mime.includes('csv') || name.endsWith('.csv')) return '📊';
+    if (mime.includes('word') || name.endsWith('.docx')) return '📝';
+    return '📎';
+  }
+
+  public async openOrDownloadAttachment(att: AiAttachmentSummary) {
+    if (!att?.id) return;
+    try {
+      const blob = await this.aiService.downloadAttachmentBlob(att.id);
+      const url = URL.createObjectURL(blob);
+      const isInlinePreviewable = att.contentType.startsWith('image/') || att.contentType === 'application/pdf';
+      if (isInlinePreviewable) {
+        window.open(url, '_blank');
+      } else {
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = att.fileName || 'download';
+        a.click();
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch {
+      this.actionFeedback.set('Could not download attachment from server.');
+    }
+  }
+
+  // ── Proactive Morning Briefing (#2) ──────────────────────────────────
+
+  public loadDailyBriefingSilently() {
+    this.aiService.getDailyBriefing()
+      .then(rep => this.dailyBriefing.set(rep))
+      .catch(() => {});
+  }
+
+  public async openDailyBriefingInChat() {
+    if (this.isLoadingBriefing()) return;
+    this.isLoadingBriefing.set(true);
+    this.actionFeedback.set(null);
+    try {
+      const rep = await this.aiService.getDailyBriefing();
+      this.dailyBriefing.set(rep);
+      const card = {
+        cardType: 'DailyBriefingCard',
+        title: `Daily Retail Briefing (${rep.totalAlerts} Alert(s))`,
+        subtitle: rep.totalAlerts === 0
+          ? `All clear across your ${rep.roleScope} scope`
+          : `${rep.criticalAlerts} critical • ${rep.expiringWithin14DaysCount} expiry • ${rep.stockoutRiskCount} low stock • ${rep.pendingDeliveryCount} pending deliveries`,
+        statusBadge: rep.criticalAlerts > 0 ? `${rep.criticalAlerts} Critical` : (rep.totalAlerts > 0 ? 'Attention' : 'All Clear'),
+        severity: rep.criticalAlerts > 0 ? 'Danger' : (rep.totalAlerts > 0 ? 'Warning' : 'Success'),
+        primaryActionLabel: 'Open Dashboard',
+        primaryActionEndpoint: '/api/ai/intelligence/daily-briefing',
+        payload: rep
+      };
+      this.appendAssistantActionResult(rep.summary, 'DeepSystemIntelligenceAiTools.GetProactiveDailyBriefing', card);
+    } catch {
+      this.actionFeedback.set('Could not load Daily Briefing right now.');
+    } finally {
+      this.isLoadingBriefing.set(false);
+    }
+  }
+
+  // ── One-Click Invoice Scan Line Confirmation (#1) ─────────────────────
+
+  public async confirmInvoiceLineAction(line: any) {
+    if (!line || this.isProcessing()) return;
+    this.isProcessing.set(true);
+    this.actionFeedback.set(null);
+    try {
+      if (line.existsInCatalog && line.matchedProductName) {
+        const res = await this.aiService.updateInventoryInteractive({
+          productNameOrSku: line.matchedSku || line.matchedProductName,
+          quantity: Number(line.quantity || 1),
+          mode: 'Add',
+          storeId: this.contextService.effectiveStoreId() || null,
+          tenantId: this.contextService.effectiveTenantId() || null,
+          commitNow: true
+        });
+        line._confirmed = true;
+        this.actionFeedback.set(`✓ ${res.promptQuestionOrSummary}`);
+        this.appendAssistantActionResult(res.promptQuestionOrSummary, 'VisionInvoice.ReceiveStock');
+      } else {
+        const res = await this.aiService.createProductInteractive({
+          name: line.extractedName,
+          sellingPrice: Number(line.suggestedSellingPrice || line.unitCost || 1000),
+          costPrice: line.unitCost ? Number(line.unitCost) : null,
+          initialStockQuantity: Number(line.quantity || 1),
+          storeId: this.contextService.effectiveStoreId() || null,
+          tenantId: this.contextService.effectiveTenantId() || null,
+          commitNow: true
+        });
+        line._confirmed = true;
+        this.actionFeedback.set(`✓ ${res.promptQuestionOrSummary}`);
+        this.appendAssistantActionResult(res.promptQuestionOrSummary, 'VisionInvoice.CreateProduct');
+      }
+    } catch (e: any) {
+      this.actionFeedback.set(e?.error?.message || 'Could not apply scanned invoice line.');
+    } finally {
+      this.isProcessing.set(false);
+    }
+  }
+
+  // ── Thumbs Up / Down Feedback on Assistant Replies (#6) ──────────────
+
+  public async rateMessage(msg: AiChatMessage, index: number, rating: 1 | -1) {
+    const nextRating: 1 | -1 | null = msg.feedbackRating === rating ? null : rating;
+    this.messages.update(list => list.map((m, i) => i === index ? { ...m, feedbackRating: nextRating } : m));
+
+    if (msg.id && this.isServerSessionGuid(msg.id)) {
+      try {
+        await this.aiService.submitMessageFeedback(msg.id, nextRating ?? 0);
+        this.actionFeedback.set(nextRating === 1 ? '👍 Thanks! Feedback saved.' : (nextRating === -1 ? '👎 Feedback recorded for accuracy review.' : 'Feedback cleared.'));
+      } catch {}
+    } else {
+      this.actionFeedback.set(nextRating === 1 ? '👍 Thanks for your feedback!' : (nextRating === -1 ? '👎 Feedback noted.' : null));
+    }
+  }
+
+  // ── One-Click CSV Export & Printable Report for AI Data Cards (#3) ───
+
+  public canExportCard(card: any): boolean {
+    const exportable = new Set([
+      'ProductDeepProfile', 'StaffPerformanceLeaderboard', 'TerminalPerformanceLeaderboard',
+      'TillSessionDeepList', 'PurchaseCardForensics', 'AuditLogDeepList',
+      'CategoryDeepList', 'InventoryLedger', 'GiftCardBalanceList',
+      'ExpiringBatchesReport', 'InvoiceScanDraft', 'CustomerDeepProfile'
+    ]);
+    return exportable.has(card?.cardType);
+  }
+
+  private buildCardExportRows(card: any): { headers: string[]; rows: string[][] } {
+    const p = card?.payload || {};
+    switch (card?.cardType) {
+      case 'ProductDeepProfile':
+        return {
+          headers: ['Product', 'SKU', 'Store', 'Stock Available', 'Selling Price (NGN)', 'Price Source', 'Status'],
+          rows: (p.storeBreakdowns || []).map((s: any) => [p.name, p.masterSku, s.storeName, s.quantityAvailable, s.sellingPrice, s.priceSource, s.stockStatus])
+        };
+      case 'StaffPerformanceLeaderboard':
+        return {
+          headers: ['Rank', 'Staff Name', 'Employee No', 'Role', 'Store', 'Sales Count', 'Units Sold', 'Revenue (NGN)', 'Avg Basket'],
+          rows: (p.staff || []).map((s: any) => [s.rank, s.fullName, s.employeeNo, s.roleName, s.storeName, s.completedTransactions, s.totalUnitsSold, s.totalRevenue, s.averageBasket])
+        };
+      case 'TerminalPerformanceLeaderboard':
+        return {
+          headers: ['Rank', 'Terminal Code', 'Label', 'Store', 'Status', 'Sales Count', 'Revenue (NGN)', 'Avg Ticket'],
+          rows: (p.terminals || []).map((t: any) => [t.rank, t.terminalCode, t.label, t.storeName, t.status, t.completedTransactions, t.totalRevenue, t.averageTicket])
+        };
+      case 'TillSessionDeepList':
+        return {
+          headers: ['Terminal', 'Store', 'Cashier', 'Status', 'Opening Float', 'Sales Total', 'Closing Cash', 'Variance'],
+          rows: (p.sessions || []).map((s: any) => [s.terminalLabel, s.storeName, s.cashierName, s.status, s.openingFloat, s.salesTotal, s.closingCash ?? '', s.variance ?? ''])
+        };
+      case 'PurchaseCardForensics':
+        return {
+          headers: ['Reference', 'Type', 'Store', 'Terminal', 'Staff', 'Buyer Type', 'Buyer Name', 'Payment / Card', 'Amount (NGN)', 'Timestamp'],
+          rows: (p.records || []).map((r: any) => [r.referenceNumber, r.recordType, r.storeName, r.terminalName, r.staffName, r.buyerType, r.buyerName, (r.paymentDetails || []).join(' | '), r.amount, r.timestamp])
+        };
+      case 'AuditLogDeepList':
+        return {
+          headers: ['Action', 'Entity Type', 'Entity ID', 'Actor', 'Store', 'Changes', 'Timestamp'],
+          rows: (p.entries || []).map((a: any) => [a.action, a.entityType, a.entityId, a.actorName, a.storeName || '', a.changesSummary || '', a.createdAt])
+        };
+      case 'CategoryDeepList':
+        return {
+          headers: ['Category', 'Products', 'Active SKUs', 'Total Stock Units', 'Retail Valuation (NGN)'],
+          rows: (p.categories || []).map((c: any) => [c.name, c.productCount, c.activeVariantCount, c.totalStockUnits, c.totalRetailValuation])
+        };
+      case 'InventoryLedger':
+        return {
+          headers: ['Product', 'SKU', 'Store', 'On Hand', 'Available', 'Reorder Point', 'Status'],
+          rows: (p.items || []).map((i: any) => [i.productName, i.sku, i.storeName, i.quantityOnHand, i.quantityAvailable, i.reorderPoint, i.status])
+        };
+      case 'GiftCardBalanceList':
+        return {
+          headers: ['Card Number', 'Holder', 'Store', 'Balance (NGN)', 'Initial Value', 'Status'],
+          rows: (p.cards || []).map((c: any) => [c.cardNumber, c.customerName || 'Anonymous', c.storeName || '', c.balance, c.initialValue, c.isActive ? 'Active' : 'Inactive'])
+        };
+      case 'ExpiringBatchesReport':
+        return {
+          headers: ['Product', 'SKU', 'Store', 'Batch #', 'Qty Available', 'Expiry Date', 'Status'],
+          rows: (p.batches || []).map((b: any) => [b.productName, b.sku, b.storeName, b.batchNumber, b.quantityAvailable, b.expiryDate || '', b.status])
+        };
+      case 'InvoiceScanDraft':
+        return {
+          headers: ['Extracted Item', 'Matched SKU', 'Quantity', 'Unit Cost', 'Suggested Price', 'Batch', 'Expiry', 'Action'],
+          rows: (p.lines || []).map((l: any) => [l.extractedName, l.matchedSku || 'NEW', l.quantity, l.unitCost ?? '', l.suggestedSellingPrice ?? '', l.batchNumber || '', l.expiryDate || '', l.recommendedAction])
+        };
+      case 'CustomerDeepProfile':
+        return {
+          headers: ['Receipt #', 'Store', 'Cashier', 'Terminal', 'Amount (NGN)', 'Status', 'Date'],
+          rows: (p.recentPurchases || []).map((r: any) => [r.receiptNumber, r.storeName, r.cashierName, r.terminalName, r.grandTotal, r.status, r.createdAt])
+        };
+      default:
+        return { headers: [], rows: [] };
+    }
+  }
+
+  public exportCardToCsv(card: any) {
+    const { headers, rows } = this.buildCardExportRows(card);
+    if (headers.length === 0) return;
+    const esc = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const csv = [headers.map(esc).join(','), ...rows.map(r => r.map(esc).join(','))].join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `retailos-ai-${(card.cardType || 'report').toLowerCase()}-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    this.actionFeedback.set(`📥 Exported ${rows.length} row(s) to CSV.`);
+  }
+
+  public printCardReport(card: any) {
+    const { headers, rows } = this.buildCardExportRows(card);
+    const win = window.open('', '_blank', 'width=960,height=720');
+    if (!win) return;
+    const th = headers.map(h => `<th style="text-align:left;padding:8px;border-bottom:2px solid #e5e7eb;font-size:11px;text-transform:uppercase;color:#6b7280;">${h}</th>`).join('');
+    const tr = rows.map(r => `<tr>${r.map(v => `<td style="padding:7px 8px;border-bottom:1px solid #f3f4f6;font-size:12px;">${String(v ?? '')}</td>`).join('')}</tr>`).join('');
+    win.document.write(`<!DOCTYPE html><html><head><title>${card.title} — RetailOS AI Report</title>
+      <style>body{font-family:'Segoe UI',system-ui,sans-serif;margin:24px;color:#111827;} .top{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #4f46e5;padding-bottom:12px;margin-bottom:16px;} table{width:100%;border-collapse:collapse;} @media print{.no-print{display:none;}}</style></head>
+      <body><div class="top"><div><h2 style="margin:0;">${card.title}</h2><div style="font-size:12px;color:#6b7280;margin-top:4px;">${card.subtitle || ''} • Generated ${new Date().toLocaleString()}</div></div>
+      <button class="no-print" onclick="window.print()" style="background:#4f46e5;color:#fff;border:none;padding:8px 16px;border-radius:6px;font-weight:700;cursor:pointer;">🖨️ Print / Save PDF</button></div>
+      <table><thead><tr>${th}</tr></thead><tbody>${tr}</tbody></table></body></html>`);
+    win.document.close();
   }
 
   public toggleAutoReadReplies() {
@@ -841,13 +1213,18 @@ export class AiCopilotDrawerComponent implements OnInit, OnDestroy {
 
   async sendPrompt() {
     const text = this.promptInput().trim();
-    if (!text || this.isProcessing()) return;
+    const fileBase64 = this.attachedImageBase64();
+    const fileMime = this.attachedImageMime();
+    const fileName = this.attachedImageName();
+    const fileSize = this.attachedFileSize();
+    const isImageFile = this.isAttachedFileImage();
+    if ((!text && !fileBase64) || this.isProcessing()) return;
 
     this.stopListening();
 
     // Instant voice read-aloud command if user asks "read that out loud" / "read it to me"
     const lower = text.toLowerCase();
-    if (/\b(read\s+(that|it|this|last|aloud|out\s+loud)|speak\s+(that|it|aloud))\b/.test(lower)) {
+    if (!fileBase64 && /\b(read\s+(that|it|this|last|aloud|out\s+loud)|speak\s+(that|it|aloud))\b/.test(lower)) {
       const msgs = this.messages();
       for (let i = msgs.length - 1; i >= 0; i--) {
         if (msgs[i].role === 'assistant') {
@@ -862,23 +1239,60 @@ export class AiCopilotDrawerComponent implements OnInit, OnDestroy {
       .slice(-6)
       .map(m => ({ role: m.role, content: m.text }));
 
+    const effectivePrompt = text || `Analyze uploaded file '${fileName || 'document'}' and extract products, quantities, costs, batch numbers, expiry dates, or key insights.`;
     const now = new Date().toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit' });
-    this.messages.update(list => [...list, { role: 'user', text, timestamp: now }]);
+    const userMsgIdx = this.messages().length;
+    this.messages.update(list => [...list, {
+      role: 'user',
+      text: effectivePrompt,
+      imagePreviewUrl: isImageFile && fileBase64 ? fileBase64 : undefined,
+      attachment: fileBase64 ? {
+        id: '',
+        fileName: fileName || 'uploaded-file',
+        contentType: fileMime || 'application/octet-stream',
+        fileSizeBytes: fileSize,
+        storageProvider: 'Uploading…',
+        downloadUrl: ''
+      } : null,
+      timestamp: now
+    }]);
     this.promptInput.set('');
+    this.clearAttachedImage();
     this.isProcessing.set(true);
+    this.liveProgressStep.set(fileBase64 ? `📎 Uploading & reading '${fileName || 'file'}'...` : '🧠 Connecting to RetailOS AI...');
+    this.streamingAssistantText.set('');
     this.actionFeedback.set(null);
 
     try {
       const storeId = this.contextService.selectedStoreId() || undefined;
+      const tenantId = this.contextService.effectiveTenantId() || null;
       const serverSessionId = this.isServerSessionGuid(this.activeSessionId()) ? this.activeSessionId() : null;
-      const res = await this.aiService.copilotChat(
-        text,
-        storeId,
-        this.router.url,
-        history,
-        this.selectedProvider(),
-        serverSessionId
+      const res = await this.aiService.copilotChatStream(
+        {
+          prompt: effectivePrompt,
+          storeId,
+          tenantId,
+          currentPage: this.router.url,
+          history,
+          preferredProvider: this.selectedProvider(),
+          sessionId: serverSessionId,
+          imageBase64: isImageFile ? fileBase64 : null,
+          imageMimeType: isImageFile ? fileMime : null,
+          attachmentBase64: fileBase64,
+          attachmentFileName: fileName,
+          attachmentMimeType: fileMime
+        },
+        {
+          onStep: (label) => this.liveProgressStep.set(label),
+          onChunk: (chunk) => this.streamingAssistantText.update(prev => prev + chunk)
+        }
       );
+
+      if (res.userAttachment) {
+        this.messages.update(list => list.map((m, i) =>
+          i === userMsgIdx ? { ...m, attachment: res.userAttachment, imagePreviewUrl: m.imagePreviewUrl || res.userAttachment.previewUrl || undefined } : m
+        ));
+      }
 
       // Sync inline form defaults if a ProductCreationWizard or InventoryUpdateWizard card was returned
       for (const c of (res.actionCards || [])) {
@@ -1007,12 +1421,14 @@ export class AiCopilotDrawerComponent implements OnInit, OnDestroy {
       this.messages.update(list => [
         ...list,
         {
+          id: res.assistantMessageId || undefined,
           role: 'assistant',
           text: res.reply,
           provider: res.providerUsed,
           tools: res.executedTools || [],
           actionCards: res.actionCards || [],
-          timestamp: new Date().toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit' })
+          timestamp: new Date().toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit' }),
+          feedbackRating: null
         }
       ]);
       if (res.sessionId) {
@@ -1031,7 +1447,7 @@ export class AiCopilotDrawerComponent implements OnInit, OnDestroy {
       }
 
       // Optional hands-free Auto-Read aloud
-      if (this.autoReadReplies() && res.reply) {
+      if ((this.autoReadReplies() || this.handsFreeVoiceMode()) && res.reply) {
         const lastIdx = this.messages().length - 1;
         this.speakMessage(res.reply, lastIdx);
       }
@@ -1046,6 +1462,8 @@ export class AiCopilotDrawerComponent implements OnInit, OnDestroy {
       ]);
     } finally {
       this.isProcessing.set(false);
+      this.liveProgressStep.set(null);
+      this.streamingAssistantText.set('');
     }
   }
 
@@ -1500,10 +1918,10 @@ export class AiCopilotDrawerComponent implements OnInit, OnDestroy {
         await this.submitInlinePromotionCreation();
       } else if (card.cardType === 'TenantCreationWizard') {
         await this.submitInlineTenantCreation();
-      } else if (card.cardType === 'CustomerDirectory') {
+      } else if (card.cardType === 'CustomerDirectory' || card.cardType === 'CustomerDeepProfile') {
         this.aiService.isCopilotOpen.set(false);
         this.router.navigate(['/app/customers']);
-      } else if (card.cardType === 'StaffDirectory' || card.cardType === 'StaffCredentialsCard') {
+      } else if (card.cardType === 'StaffDirectory' || card.cardType === 'StaffCredentialsCard' || card.cardType === 'StaffPerformanceLeaderboard') {
         this.aiService.isCopilotOpen.set(false);
         this.router.navigate(['/app/staff']);
       } else if (card.cardType === 'TenantCredentialsCard') {
@@ -1512,12 +1930,30 @@ export class AiCopilotDrawerComponent implements OnInit, OnDestroy {
       } else if (card.cardType === 'RoleDirectory') {
         this.aiService.isCopilotOpen.set(false);
         this.router.navigate(['/app/roles']);
-      } else if (card.cardType === 'ProductDirectory') {
+      } else if (card.cardType === 'ProductDirectory' || card.cardType === 'ProductCatalogList' || card.cardType === 'ProductDeepProfile') {
         this.aiService.isCopilotOpen.set(false);
         this.router.navigate(['/app/products']);
-      } else if (card.cardType === 'CategoryDirectory') {
+      } else if (card.cardType === 'CategoryDirectory' || card.cardType === 'CategoryDeepList') {
         this.aiService.isCopilotOpen.set(false);
         this.router.navigate(['/app/categories']);
+      } else if (card.cardType === 'TerminalPerformanceLeaderboard') {
+        this.aiService.isCopilotOpen.set(false);
+        this.router.navigate(['/app/terminals']);
+      } else if (card.cardType === 'TillSessionDeepList') {
+        this.aiService.isCopilotOpen.set(false);
+        this.router.navigate(['/app/till-sessions']);
+      } else if (card.cardType === 'PurchaseCardForensics') {
+        this.aiService.isCopilotOpen.set(false);
+        this.router.navigate(['/app/transactions']);
+      } else if (card.cardType === 'AuditLogDeepList') {
+        this.aiService.isCopilotOpen.set(false);
+        this.router.navigate(['/app/audit-logs']);
+      } else if (card.cardType === 'ExpiringBatchesReport' || card.cardType === 'InvoiceScanDraft') {
+        this.aiService.isCopilotOpen.set(false);
+        this.router.navigate(['/app/inventory']);
+      } else if (card.cardType === 'DailyBriefingCard') {
+        this.aiService.isCopilotOpen.set(false);
+        this.router.navigate(['/app/dashboard']);
       } else if (card.cardType === 'PromotionDirectory') {
         this.aiService.isCopilotOpen.set(false);
         this.router.navigate(['/app/promotions']);
