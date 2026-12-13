@@ -306,7 +306,7 @@ export class ProductsComponent implements OnInit {
         id: p.id || `prod-${idx}`,
         n: p.name || p.n || 'Catalog Item',
         sku: p.masterSku || p.sku || '—',
-        cat: catObj ? catObj.name : (p.category?.name || p.cat || 'General'),
+        cat: p.categoryName || (catObj ? catObj.name : (p.category?.name || p.cat || 'General')),
         e: p.e || '📦',
         price: effectivePrice,
         cost: cost,
@@ -321,7 +321,7 @@ export class ProductsComponent implements OnInit {
         stockStatus: stockStatus,
         storeStocks: storeStocks,
         fastGridTile: p.fastGridTile || 'Disabled',
-        department: catObj ? catObj.name : (p.department || 'Front Counter'),
+        department: p.categoryName || (catObj ? catObj.name : (p.department || 'Front Counter')),
         imageUrl: p.imageUrl || null
       };
     });
